@@ -61,7 +61,7 @@ def _contracts(tasks, revision=None, least=2):
     for t in sorted(tasks):
         name = f"docs/awr/{t}.md"
         p = Path(name)
-        require(p.is_file() and p.resolve() == p.absolute(), f"{name} 공개 기준이 필요합니다.")
+        require(awr.regular(p), f"{name} 공개 기준이 필요합니다.")
         docs[t] = (git("show", f"{revision}:{name}") if revision else p.read_text(encoding="utf-8"))
     return docs
 

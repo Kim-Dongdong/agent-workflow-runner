@@ -184,7 +184,7 @@ def public_review(root, task, ask):
     """Separate, opt-in pre-implementation review. No code, Git history or past reports."""
     file = Path("docs/awr", task + ".md")
     awr.require(not (root / task).exists() and file.is_file() and not file.is_symlink()
-                and file.resolve().parent == Path.cwd() / "docs" / "awr",
+                and file.resolve().parent == Path.cwd().resolve() / "docs" / "awr",
                 "이 작업의 구현 전 공개 초안을 확인하세요.")
     body = file.read_text(encoding="utf-8")
     awr.contract(body)

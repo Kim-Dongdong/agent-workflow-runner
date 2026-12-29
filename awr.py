@@ -122,13 +122,23 @@ def scope(state, revision=None):
     return files
 
 
+def regular(path):
+    """An existing regular file whose path below the working directory is spelled as it is on disk.
+
+    A link, a junction or any other spelling of a name below the working directory is refused. Only the
+    working directory itself is normalised, since the same folder can be reached by another spelling,
+    such as a Windows 8.3 short name."""
+    p = Path(path)
+    return p.is_file() and p.resolve() == Path.cwd().resolve() / p
+
+
 def changes(state):
     """Bind a local test to paths and bytes, including untracked source files."""
     records = {}
     for path in scope(state):
         p = Path(path)
         if p.exists():
-            require(p.is_file() and p.resolve() == p.absolute(), "일반 파일만 검사할 수 있습니다.")
+            require(regular(p), "일반 파일만 검사할 수 있습니다.")
             records[path] = [p.stat().st_mode, hashlib.sha256(p.read_bytes()).hexdigest()]
         else:
             records[path] = None

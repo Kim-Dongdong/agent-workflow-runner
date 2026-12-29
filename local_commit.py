@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 from approval import form, listing, names, tail
-from awr import changes, closed_tasks, contract, digest, encoded, git, head, read, require, scope
+from awr import changes, closed_tasks, contract, digest, encoded, git, head, read, regular, require, scope
 
 
 def _file(name):
@@ -13,7 +13,7 @@ def _file(name):
                 and not re.fullmatch(r"(?i)con|prn|aux|nul|com\d|lpt\d", part.split(".")[0]),
                 "일반 상대 경로만 지원합니다. 숨김 파일과 특수 경로는 직접 확인하세요.")
     p = Path(name)
-    require(p.is_file() and p.resolve() == p.absolute()
+    require(regular(p)
             and not any(a.is_symlink() for a in (p, *p.parents)),
             "일반 파일만 커밋합니다. 삭제·링크·디렉터리는 직접 확인하세요.")
     return [p.stat().st_mode, hashlib.sha256(p.read_bytes()).hexdigest()]
