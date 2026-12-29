@@ -218,10 +218,12 @@ def _terms(kind, draft, docs, what, impact, covered):
               " · Task 구현, 기능 검사, 통과한 변경의 자동 로컬 커밋 (아래 커밋 규칙)",
               " · 묶음의 모든 후보를 합친 통합 검사, 통과한 결과의 Feature 브랜치 반영, 다음 묶음 시작",
               "", "포함되지 않아 그때마다 따로 승인받는 것",
-              " · 외부 전송(Codex 독립 평가)" + (", 평가 전 필수 CI 조회" if remote else ""),
+              " · 외부 전송(Codex 독립 평가)",
               " · 실패한 검사의 수정 허가, 작업자 재배정, Feature 중단",
               " · Task 추가, 기준·편집 범위·검사 명령·커밋 규칙 변경",
               " · 기능 전체의 최종 승인",
+              *(["", "독립 평가를 요청하면 먼저 필수 CI를 조회합니다. 조회 전용이며 승인 없이 실행됩니다.",
+                 "Codex로 평가 자료를 보내기 전에 별도 승인을 받고, 승인 뒤 CI와 후보를 다시 확인합니다."] if remote else []),
               "", "하지 않는 것", " · 원격 푸시, PR 생성, 병합, 배포, 브랜치·작업 폴더 삭제",
               "", "실행 순서", *_order(draft)]
     if draft["waiting"]:
@@ -240,7 +242,7 @@ def _terms(kind, draft, docs, what, impact, covered):
          ("동시 구현 상한", f"{draft['limit']}건"),
          ("기능 검사", "동시 실행" if draft["parallel_tests"] else "순차 실행"),
          ("검사 명령", " ".join(draft["test"])), ("커밋 규칙", draft["commit"]["pattern"]),
-         ("예상 외부 작업", "없음 · 독립 평가와 CI 조회는 요청할 때 별도 승인" if remote else "없음 · 로컬 전용")],
+         ("예상 외부 작업", "없음 · 독립 평가 요청 시 CI 조회 후 전송은 별도 승인" if remote else "없음 · 로컬 전용")],
         files="있음 · Feature 브랜치와 Task별 작업 폴더에서만. 원래 브랜치는 그대로",
         sends="없음 · 독립 평가는 별도 승인", adopts="없음 · 기능 최종 승인은 별도", detail="\n".join(detail))
 

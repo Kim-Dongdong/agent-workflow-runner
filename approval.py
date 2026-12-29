@@ -107,7 +107,8 @@ def automate(folder, event, **facts):
     """Append what ran under an approved plan to <folder>/audit/automation.jsonl, or raise.
 
     These lines are not approvals. No person answered a form for them, so they never go
-    into approvals.jsonl. Identifiers, hashes and file names only."""
+    into approvals.jsonl. Mostly identifiers, hashes and file names. An automatic commit also
+    stores its commit message, the requested message and the commit rule that was applied."""
     try:
         _append(folder, "automation.jsonl", dict(
             event=event, at=datetime.now(timezone.utc).isoformat(timespec="milliseconds"), **facts))
