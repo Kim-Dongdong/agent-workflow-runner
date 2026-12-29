@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The job name is the required check name. Keep it stable.
+  offline-regression:
+    name: offline-regression
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.9"
+
+      - name: Show tool versions
+        shell: pwsh
+        run: |
+          python --version
+          git --version
+
+      # Syntax check, per-file test processes, and the comparison of collected and executed test ids.
+      # No network, model or account is used. No secret is configured for this workflow.
+      - name: Offline regression
+        shell: pwsh
+        run: python -B tools/ci_regression.py
