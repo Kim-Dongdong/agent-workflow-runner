@@ -71,4 +71,4 @@ Claude Code Auto mode, MCP Elicitation 승인, 승인 정책과 횟수, 승인 �
 
 오프라인 시험으로 확인했다(`tests/test_approval.py`, `tests/test_mcp_wire.py`, `tests/test_conversation.py`). 시험은 임시 Git 저장소와 모의 승인 응답을 쓴다.
 
-결정 시점의 기록에는 새 양식이 실제 Claude Code 화면에 어떻게 표시되는지가 미검증으로 남아 있다. M-10의 원인은 확정하지 못했다.
+결정 시점의 기록에는 새 양식이 실제 Claude Code 화면에 어떻게 표시되는지가 미검증으로 남아 있다. 이후 초기 설정 양식의 첫 세 줄과 체크 항목 표시, 거절과 취소의 기록 구분, 병렬 후보 커밋 두 건의 승인창에 대한 개발자 제공 관찰이 추가됐다. 확인된 범위는 [검증 현황](../testing/verification-status.md)에 있다. M-10의 원인은 확정하지 못했다.
