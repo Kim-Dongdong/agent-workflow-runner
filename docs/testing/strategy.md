@@ -78,7 +78,7 @@ python -B -m unittest tests.test_dependencies
 
 ### CI
 
-`.github/workflows/ci.yml`이 `main` 푸시, pull request, 수동 실행에서 위 스크립트를 Windows runner에서 실행한다. 필수 검사 이름은 `offline-regression`이다. 워크플로에는 비밀값이 없고 저장소 읽기 권한만 쓴다.
+`.github/workflows/ci.yml`이 `main` 푸시, pull request, 수동 실행에서 위 스크립트를 Windows runner의 Python 3.12에서 실행한다. 필수 검사 이름은 `offline-regression`이다. 로컬 개발과 시험에 쓴 Python은 3.9.7이며, 로컬 결과와 CI 결과는 서로 다른 환경의 결과로 구분해 적는다. CI의 Python 버전은 검증 환경이고 플러그인의 지원 범위를 바꾸는 선언이 아니다. 워크플로에는 비밀값이 없고 저장소 읽기 권한만 쓴다.
 
 플러그인 정적 검증은 CI에 포함하지 않는다. Claude Code CLI의 설치가 필요하고, 로그인 없는 runner에서의 동작을 확인하지 않았기 때문이다. 변경을 올리기 전에 로컬에서 실행한다.
 
