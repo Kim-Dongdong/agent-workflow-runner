@@ -1,0 +1,12 @@
+{
+  "name": "awr",
+  "author": { "name": "AWR" },
+  "version": "0.3.0",
+  "description": "중앙 매니저가 의존성 분석, 병렬 구현, 독립 평가, 충돌 검사와 통합 검증을 관리합니다.",
+  "mcpServers": {
+    "control": {
+      "command": "python",
+      "args": ["-B", "-u", "${CLAUDE_PLUGIN_ROOT}/manager.py", "--project", "${CLAUDE_PROJECT_DIR}"]
+    }
+  }
+}

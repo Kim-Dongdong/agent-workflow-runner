@@ -1,0 +1,454 @@
+"""Developer-side Git checks for the AWR Claude Code plugin. No server or auto-retry."""
+import argparse
+import hashlib
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from approval import form
+from assessment import command, digest, encoded, evaluate, parse, reject_sensitive, validate
+from integration import executed
+from provider import adapter_spec, verify
+
+ALWAYS_LOCKED = (".github/", ".claude/", ".codex/", ".git/", "docs/awr/", "AGENTS.md",
+                 "CLAUDE.md", ".gitattributes", ".gitmodules", ".gitignore")
+
+
+def require(ok, why):
+    if not ok:
+        raise ValueError(why)
+
+
+def git(*args):
+    out = subprocess.run(["git", *args], stdin=subprocess.DEVNULL, capture_output=True)
+    require(not out.returncode, "Git 작업 실패. 저장소 루트, 기준 파일, 커밋과 이력을 확인하세요.")
+    return out.stdout.decode("utf-8")
+
+
+def head():
+    return git("rev-parse", "--verify", "HEAD").strip()
+
+
+def clean():
+    require(not git("status", "--porcelain=v1", "-z", "--untracked-files=all",
+                    "--ignore-submodules=none"), "스테이징·작업 폴더·새 파일을 먼저 확인하세요.")
+
+
+def human():
+    require(sys.stdin.isatty() and sys.stdout.isatty()
+            and not any(os.getenv(k) for k in ("CLAUDECODE", "CODEX_THREAD_ID", "CI")),
+            "개발자 전용입니다. AI 세션 밖의 별도 대화형 터미널에서 실행하세요.")
+
+
+def confirm(label):
+    human()
+    require(input(f"계속하려면 {label} 입력 > ").strip() == label, "취소했습니다.")
+
+
+def read(path):
+    require(path.is_file(), "로컬 기록이 없습니다. setup과 start 진행 여부를 확인하세요.")
+    return parse(path.read_bytes())
+
+
+def closed_tasks(root):
+    """Include completed pairs after a restart, even when their worktrees are later removed."""
+    archived = {}
+    for marker in (root / "batches").glob("*/closed.json"):
+        snapshot = read(marker.parent / "summary.json")
+        require(read(marker)["id"] == snapshot["batch"] == marker.parent.name,
+                "종료한 병렬 작업 기록이 일치하지 않습니다.")
+        for task, row in snapshot["lanes"].items():
+            require(task not in archived, "작업 번호가 둘 이상의 배정에서 사용됐습니다.")
+            archived[task] = dict(task=task, batch=snapshot["batch"],
+                                  phase="ACCEPTED" if snapshot["accepted"] else
+                                  "INTEGRATED" if snapshot.get("integrated") else "CLOSED",
+                                  lane=row, at=snapshot["closed_at"], base_sha=snapshot["base_sha"],
+                                  last_integration=snapshot["last_integration"])
+    return archived
+
+
+def create(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("x", encoding="utf-8") as f:
+            f.write(encoded(data) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+    except FileExistsError:
+        raise ValueError("이미 처리됐거나 다른 요청이 먼저 실행됐습니다. status를 확인하세요.") from None
+
+
+def contract(body):
+    reject_sensitive(body)
+    entries = re.findall(r"^- \[(AC-\d\d|EDIT|LOCK)\] ([^\r\n]+)", body, re.M)
+    ids = [tag for tag, value in entries if tag.startswith("AC-") and value.strip()]
+    edit = [v.strip() for tag, v in entries if tag == "EDIT"]
+    lock = [v.strip() for tag, v in entries if tag == "LOCK"]
+    require(len(ids) >= 2 and len(set(ids)) == len(ids) and edit,
+            "고유한 AC 두 건 이상과 EDIT 경로가 필요합니다. examples/AUTH-01.md를 확인하세요.")
+    require(len(entries) == len(re.findall(r"^\s*-\s*\[(?:AC|EDIT|LOCK)", body, re.M))
+            and len(ids) + len(edit) + len(lock) == len(entries), "잘못된 계약 항목이 있습니다.")
+    for entry in edit + lock:
+        parts = (entry[:-1] if entry.endswith("/") else entry).split("/")
+        require(all(p not in ("", ".", "..") and re.fullmatch(r"[\w@.+-]+", p)
+                    for p in parts), "경로는 상대 경로여야 합니다. 공백과 와일드카드는 허용하지 않습니다.")
+    return ids, edit, lock
+
+
+def matches(path, patterns):
+    return any(path.startswith(p) if p.endswith("/") else path == p for p in patterns)
+
+
+def scope(state, revision=None):
+    base = state["base_sha"]
+    git("merge-base", "--is-ancestor", base, head())
+    paths = git("diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none",
+                base, *([revision] if revision else []), "--")
+    if not revision:
+        paths += git("ls-files", "-z", "--others", "--exclude-standard")
+    files = sorted(set(filter(None, paths.split("\0"))))
+    _, edit, lock = contract(state["criteria"])
+    for path in files:
+        lower = path.casefold()
+        require(matches(path, edit) and not matches(lower, [p.casefold() for p in lock + list(ALWAYS_LOCKED)])
+                and not any(p.startswith(".env") or p in (".git", ".claude", ".codex")
+                            or p.endswith((".pem", ".p12", ".key", ".jks")) for p in lower.split("/"))
+                and not Path(path).is_symlink(), "허용 범위 밖이거나 보호 대상인 변경이 있습니다. git status를 확인하세요.")
+    return files
+
+
+def changes(state):
+    """Bind a local test to paths and bytes, including untracked source files."""
+    records = {}
+    for path in scope(state):
+        p = Path(path)
+        if p.exists():
+            require(p.is_file() and p.resolve() == p.absolute(), "일반 파일만 검사할 수 있습니다.")
+            records[path] = [p.stat().st_mode, hashlib.sha256(p.read_bytes()).hexdigest()]
+        else:
+            records[path] = None
+    return digest(encoded(records))
+
+
+def initial(task, sha, profile, body):
+    contract(body)
+    return dict(task=task, base_sha=sha, criteria=body, criteria_hash=digest(body),
+                profile=profile, mode="implement", ticket=None, fixes=0, work_sha=sha)
+
+
+def check_report(state, sha):
+    bindings = dict(candidate_sha=sha, criteria_hash=state["criteria_hash"], input_hash=state["input_hash"])
+    require(state["candidate"] == sha and state["ci"]["sha"] == sha
+            and validate(state["report"], bindings, contract(state["criteria"])[0]) == "PASS",
+            "저장된 보고서의 후보 및 기준을 확인하세요.")
+
+
+def check_test(profile, quiet=False, count=False):
+    print("로컬 검사를 실행합니다.", flush=True)
+    start = time.monotonic()
+    argv = profile["test"].copy()
+    if argv[0] == "python":
+        argv[0] = sys.executable
+    env = dict(os.environ, **profile.get("test_env", {}))
+    if count:
+        # A Feature task keeps the output only long enough to read how many tests ran.
+        with tempfile.TemporaryFile() as sink:
+            ret = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT,
+                                 env=env).returncode
+            sink.seek(0)
+            tests = executed(sink.read())
+        return {"exit_code": ret, "seconds": round(time.monotonic() - start, 2), "tests": tests}
+    # Do not let a child process inject output into the MCP stdio channel.
+    output = subprocess.DEVNULL if quiet else None
+    ret = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=output, stderr=output, env=env).returncode
+    return {"exit_code": ret, "seconds": round(time.monotonic() - start, 2)}
+
+
+def same_head(sha):
+    clean()
+    require(sha == head(), "검사 도중 HEAD가 변경됐습니다.")
+
+
+def run(args, ask=None, *, integration_failure=False, batch=None):
+    """'ask' is a local client callback supplied by the server, never a tool argument."""
+    def decision(label, message, kind, what, impact, rows, **effects):
+        if ask is None:
+            confirm(label)
+        else:
+            prompt = form(kind, getattr(args, "task", None) or Path.cwd().name, what, impact, rows,
+                          detail=f"{label}  ·  {Path.cwd()}\n{message}", **effects)
+            require(ask(prompt) is True, "확인이 취소됐습니다.")
+
+    require(Path(git("rev-parse", "--show-toplevel").strip()).resolve() == Path.cwd().resolve(),
+            "대상 Git 저장소의 루트에서 실행하세요.")
+    root = Path(git("rev-parse", "--absolute-git-dir").strip()) / "awr-claude"
+    config = root / "project.json"
+    op = args.op
+    if op != "status":
+        require(not (root / "batches" / "active.json").exists(),
+                "병렬 작업이 진행 중입니다. 매니저의 해당 작업 도구를 사용하세요.")
+        require(not (root / "features" / "active.json").exists(),
+                "Feature가 진행 중입니다. 매니저의 Feature 도구를 사용하세요.")
+        if config.is_file() and "test_env" in read(config):
+            require(batch and op in ("test", "fix", "review"),
+                    "병렬 작업 사본은 원래 저장소의 매니저에서 관리하세요.")
+    if op == "setup":
+        if ask is None:
+            human()
+        require(not config.exists(), "이미 등록된 작업 사본입니다. 프로젝트 설정을 덮어쓰지 않습니다.")
+        local = args.repo == "local"
+        require(local or re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", args.repo)
+                and not set(args.repo.split("/")) & {"..", "."}, "예시는 owner/repo 또는 local입니다.")
+        require((local and not args.adapter and not args.check) or
+                (not local and args.check and (args.adapter or args.repo.count("/") == 1)),
+                "local은 CI를 사용하지 않습니다. 원격 저장소는 --check를 지정하세요.")
+        require(args.test and all(n.strip() == n and n for n in args.check)
+                and len(set(args.check)) == len(args.check), "검사 이름과 로컬 검사 명령을 확인하세요.")
+        require(all(re.fullmatch(r"[\w.\\/:@=,+-]+", a) for a in args.test),
+                "로컬 검사에는 공백·셸 기호·비밀값 없이 실행 파일과 인수만 따로 지정하세요.")
+        profile = {"repo": args.repo, "required": args.check, "test": args.test,
+                   "adapter": adapter_spec(args.adapter) if args.adapter else None}
+        limit = getattr(args, "feature_limit", None)
+        if limit is not None:  # Only lowers the cap for new Features. Absent means the default of three.
+            require(type(limit) is int and 1 <= limit <= 3, "동시 구현 상한은 1, 2, 3 중 하나입니다.")
+            profile["feature_limit"] = limit
+        reject_sensitive(encoded(profile))
+        print(encoded(profile))
+        decision("SETUP", "이 저장소에 다음 검사 명령과 CI 설정을 등록합니다. 테스트는 사용자 권한으로 실행됩니다.\n" + encoded(profile),
+                 "프로젝트 초기 설정",
+                 ("Local · CI 없음" if local else
+                  f"{'외부 CI' if args.adapter else 'GitHub'} · {args.repo} · 필수 CI {len(args.check)}개")
+                 + " · " + " ".join(args.test),
+                 "설정 등록만 수행 · 검사 실행 없음" if local else "검사 및 CI 설정 등록 · 즉시 실행 없음",
+                 [("프로젝트", Path.cwd().name), ("저장소 유형", "Local" if local else f"원격 · {args.repo}"),
+                  ("검사 명령", " ".join(args.test)), ("필수 CI", ", ".join(args.check) or "없음")]
+                 + ([("Feature 동시 구현 상한", f"{limit}건")] if limit else []),
+                 files="없음 · Git 관리 폴더에 설정 기록만 저장")
+        create(config, profile)
+        print("이 작업 사본에만 설정을 저장했습니다.", config)
+        return
+
+    task = args.task
+    require(re.fullmatch(r"[A-Z][A-Z0-9]{1,15}-[0-9]{1,6}", task), "작업 ID 예시는 AUTH-01입니다.")
+    if op in ("start", "status"):
+        closed = closed_tasks(root)
+        if task in closed:
+            require(op == "status", "이미 종료한 배정입니다. 새 작업 번호를 사용하세요.")
+            print(encoded(closed[task]))
+            return closed[task]
+    directory = root / task
+    history = sorted(directory.glob("[0-9]*.json"))
+    # Exclusive versioned receipts prevent two requests using the same revision.
+    def save(phase, **changes):
+        state.update(changes, phase=phase, at=datetime.now(timezone.utc).isoformat())
+        create(directory / f"{len(history)+1:05d}.json", state)
+        history.append(None)
+        print(phase, flush=True)
+
+    if op == "start":
+        if ask is None:
+            human()
+        require(not directory.exists(), "기존 작업 ID는 다시 시작하지 않습니다. status를 확인하세요.")
+        clean()
+        sha = head()
+        profile = read(config)
+        body = git("show", f"{sha}:docs/awr/{task}.md")
+        if re.search(r"(?im)^\s*[-*+]\s*\[DEPENDS", body):
+            from dependencies import prerequisites
+            require(not prerequisites(task, body), "선행 작업을 반영한 뒤 기준과 의존성을 다시 확인하세요.")
+        state = initial(task, sha, profile, body)
+        print(encoded(profile), sha, body, sep="\n")
+        decision(f"START {task} {sha[:8]}", f"구현 한 건과 지정된 로컬 검사를 시작합니다.\n{sha}\n{encoded(profile)}\n{body}",
+                 "구현 시작", f"기준 커밋 {sha[:7]} · 기준 문서의 EDIT 범위 구현 한 건",
+                 "소스 수정 허용 · 로컬 검사 1회 허가",
+                 [("작업 ID", task), ("기준 커밋", sha[:7]), ("검사 명령", " ".join(profile["test"]))],
+                 files="있음 · 구현자가 기준의 EDIT 범위에서 수정")
+        same_head(sha)
+        save("READY")
+        print("구현을 허가했습니다. 같은 매니저 대화에서 진행할 수 있습니다.")
+        return
+
+    require(history and all(p.name == f"{i:05d}.json" for i, p in enumerate(history, 1)),
+            "작업이 없거나 기록이 누락됐습니다. 자동 재시도하지 않습니다.")
+    state = read(history[-1])
+    phase = state["phase"]
+    if op != "status":
+        require(state.get("batch") == batch, "병렬 작업의 배정 정보가 다릅니다.")
+    require(state["task"] == task and digest(state["criteria"]) == state["criteria_hash"],
+            "기준 기록이 올바르지 않습니다.")
+    if op == "status":
+        summary = {k: v for k, v in state.items() if k not in ("criteria", "ticket")}
+        print(encoded(summary))
+        return summary
+    profile = state["profile"]
+    require(read(config) == profile, "진행 중인 작업의 프로젝트 설정이 바뀌었습니다.")
+    sha = head()
+    if op in ("brief", "test"):
+        require(phase == "READY" and sha == state["work_sha"], "시작 또는 수정 허가와 현재 HEAD를 확인하세요.")
+        paths = scope(state)
+        if op == "brief":
+            if state["mode"] == "implement":
+                clean()
+            brief = dict(task=task, base_sha=state["base_sha"], mode=state["mode"],
+                         criteria=state["criteria"], test=profile["test"], ticket=state["ticket"])
+            print(encoded(brief))
+            return brief
+        require(paths, "변경된 파일이 없습니다.")
+        tested = changes(state)
+        save("TESTING")
+        result = check_test(profile, quiet=ask is not None, count=bool(state.get("feature")))
+        require(tested == changes(state), "검사 중 작업 파일이 바뀌었습니다. 검사를 채택하지 않습니다.")
+        require(sha == head(), "검사 도중 HEAD가 변경됐습니다.")
+        empty = result.get("tests") == 0  # Known to have run nothing. An unknown count stays unknown.
+        save("LOCAL_FAILED" if result["exit_code"] or empty else "TESTED", local=result, tested_hash=tested)
+        require(not empty, "검사가 0건 실행됐습니다. 통과로 인정하지 않습니다.")
+        require(not result["exit_code"], "로컬 검사가 실패했습니다. 개발자가 원인을 확인하세요.")
+        return
+
+    if ask is None:
+        human()
+    if op == "fix":
+        require(phase in ("FAIL", "LOCAL_FAILED", "TESTED") or
+                (integration_failure and phase == "PASS"), "확인한 코드 결함이 있을 때만 수정할 수 있습니다.")
+        require(state["fixes"] < 3, "이 작업의 수정 3회를 모두 사용했습니다.")
+        if phase in ("FAIL", "PASS"):
+            same_head(state["candidate"])
+        scope(state)
+        print("개발자가 재현한 결함 하나만 허가합니다. 환경 장애·추정·판정 보류에는 허가하지 마세요.")
+        ac = input("기준 ID > ").strip() if ask is None else args.ac
+        require(ac in contract(state["criteria"])[0], "계약에 없는 기준입니다.")
+        if phase == "FAIL":
+            require(any(c["id"] == ac and c["status"] == "violated"
+                        for c in state["report"]["coverage"]), "위반으로 보고된 기준을 선택하세요.")
+        if ask is None:
+            evidence = input("검사 근거·위치·재현 순서·기대/실제 > ").strip()
+            hypothesis = input("이번에 검증할 원인 가설과 허용 범위 > ").strip()
+            seconds = int(input("지금까지 누적한 수정 및 로컬 검사 활동 시간(초) > "))
+        else:
+            evidence, hypothesis, seconds = args.evidence.strip(), args.hypothesis.strip(), args.seconds
+        require(evidence and hypothesis and state.get("spent", 0) <= seconds < 1200,
+                "근거·가설 누락 또는 수정 시간 한도 초과입니다.")
+        ticket = dict(ac=ac, evidence=evidence, hypothesis=hypothesis,
+                      remaining_seconds=1200-seconds, attempt=state["fixes"]+1)
+        reject_sensitive(encoded(ticket))
+        print(sha, encoded(ticket))
+        decision(f"FIX {task} {sha[:8]}", f"재현한 결함 한 건과 로컬 검사를 허가합니다.\n{sha}\n{encoded(ticket)}",
+                 "수정 허가", f"{ac} · 재현한 결함 한 건 수정 · {ticket['attempt']}/3회차",
+                 "소스 수정 허용 · 로컬 재검사 1회 허가",
+                 [("작업 ID", task), ("현재 HEAD", sha[:7]), ("대상 기준", ac),
+                  ("수정 회차", f"{ticket['attempt']}/3")],
+                 files="있음 · 수정자가 기준의 EDIT 범위에서 수정")
+        require(head() == sha, "HEAD가 변경됐습니다.")
+        for key in ("candidate", "ci", "report", "usage", "local", "review_seconds", "input_hash", "tested_hash"):
+            state.pop(key, None)
+        save("READY", mode="fix", ticket=ticket, spent=seconds, fixes=ticket["attempt"], work_sha=sha)
+        return
+
+    clean()
+    require(profile["repo"] != "local", "로컬 전용입니다. CI 근거 없이 평가·최종 채택은 진행하지 않습니다.")
+    if op == "accept":
+        require(phase == "PASS" and sha == state["candidate"], "검토 가능한 PASS와 동일한 SHA가 필요합니다.")
+        check_report(state, sha)
+        print(sha, state["criteria"], encoded(state["report"]), sep="\n")
+        decision(f"ACCEPT {task} {sha[:8]}", f"최신 CI 재확인 후 로컬에서만 채택합니다. 병합하지 않습니다.\n{sha}\n{state['criteria']}\n{encoded(state['report'])}",
+                 "최종 채택", f"후보 {sha[:7]} · PR #{state['ci']['pr']} · 최신 CI 상태 재확인",
+                 "로컬 채택 기록 · 원격 병합 없음",
+                 [("작업 ID", task), ("후보 SHA", sha[:7]), ("PR", state["ci"]["pr"])], files="없음",
+                 sends="없음 · CI 상태 조회만", adopts="있음 · 로컬 기록만, 병합하지 않음")
+        receipt = verify(profile, state["ci"]["pr"], sha)
+        require(receipt == state["ci"], "평가 후 CI 실행 근거가 바뀌었습니다. 수동 검토하세요.")
+        same_head(sha)
+        save("ACCEPTED", final_ci=receipt)
+        print("로컬 채택 기록만 저장했습니다. GitHub 병합은 개발자가 직접 합니다.")
+        return
+
+    require(phase == "TESTED", "직전 로컬 검사 통과가 필요합니다. 중복·미결 평가는 실행하지 않습니다.")
+    require(args.pr > 0, "양의 정수 PR/MR 번호를 지정하세요.")
+    reservation = directory / f"call-{sha}.lock"
+    require(not reservation.exists(), "이 후보의 호출 기록이 있습니다. 자동 재호출하지 않습니다.")
+    require(state["work_sha"] != sha, "변경을 검토하고 새 후보를 직접 커밋하세요.")
+    git("merge-base", "--is-ancestor", state["work_sha"], sha)
+    require(scope(state, sha), "기준 커밋과 변경 차이가 없습니다.")
+    if state.get("profile", {}).get("test_env"):
+        require(state.get("tested_hash") == changes(state), "검사 이후 후보 내용이 바뀌었습니다.")
+    patch = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--color=never",
+                state["base_sha"], sha, "--")
+    require(not re.search(r"(?m)^(?:Binary files |GIT binary patch|.*mode (?:120000|160000)$)", patch),
+            "바이너리, 심볼릭 링크와 하위 모듈은 수동 검토하세요.")
+    reject_sensitive(patch)
+    result = check_test(profile, quiet=ask is not None)
+    same_head(sha)
+    if result["exit_code"]:
+        save("LOCAL_FAILED", local=result)
+        raise ValueError("현재 후보의 검사가 실패했습니다. Codex 미호출.")
+    proposed = verify(profile, args.pr, sha)
+    payload = dict(criteria=state["criteria"], base_sha=state["base_sha"], diff=patch,
+                   local={"argv": profile["test"], "exit_code": 0,
+                          "test_env": profile.get("test_env", {})}, ci=proposed)
+    reject_sensitive(encoded(payload))
+    anchors = dict(candidate_sha=sha, criteria_hash=state["criteria_hash"], input_hash=digest(encoded(payload)))
+    print("Codex로 보낼 전체 작업 자료입니다. 비밀값과 공개 가능 범위를 직접 확인하세요.")
+    print(encoded(payload), encoded(anchors), sep="\n")
+    decision(f"REVIEW {task} {sha[:8]}", "다음 자료를 별도 Codex 세션에 전송합니다. 비밀값이 있거나 내용을 확인하기 어려우면 거절하세요.\n" + encoded(anchors) + "\n" + encoded(payload),
+             "독립 평가", f"후보 {sha[:7]} · PR #{args.pr} · 기준, diff, 검사·CI 결과",
+             "Codex 외부 전송 · 채택은 별도 승인",
+             [("작업 ID", task), ("후보 SHA", sha[:7]), ("PR", args.pr)], files="없음",
+             sends="있음 · 아래 기준, diff, 검사·CI 결과를 Codex로 전송", adopts="없음 · 채택은 별도 승인")
+    exe = command()
+    require(verify(profile, args.pr, sha) == proposed, "확인 중 CI가 바뀌었습니다. 다시 점검하세요.")
+    same_head(sha)
+    create(reservation, anchors)
+    save("REVIEWING", candidate=sha, ci=proposed, local=result, input_hash=anchors["input_hash"])
+    started = time.monotonic()
+    raw, usage = evaluate(exe, payload, anchors)
+    seconds = round(time.monotonic() - started, 2)
+    try:
+        report = parse(raw)
+        verdict = validate(report, anchors, contract(state["criteria"])[0])
+    except (ValueError, TypeError):
+        verdict, report = "INCONCLUSIVE", None
+    save(verdict, report=report, usage=usage, review_seconds=seconds)
+    print(encoded(report) if report else "평가 형식·근거 불일치. 자동 재호출하지 않습니다.")
+    require(verdict == "PASS", "사람의 근거 검토가 필요합니다. 자동 수정·병합하지 않습니다.")
+    print("모델의 PASS입니다. 사람이 결과를 검토한 후 accept에서 최신 CI를 다시 확인합니다.")
+
+
+def main():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+    cli = argparse.ArgumentParser(description="AWR · Git 루트에서 사용. 원격 쓰기 없음.")
+    sub = cli.add_subparsers(dest="op", required=True)
+    setup = sub.add_parser("setup", help="현재 작업 사본에 저장소, 필수 검사, 로컬 명령 등록")
+    setup.add_argument("repo")
+    setup.add_argument("--check", action="append", default=[])
+    setup.add_argument("--adapter", help="별도 CI용 외부 Python 검증 스크립트")
+    setup.add_argument("--test", nargs=argparse.REMAINDER, required=True)
+    for name, help_text in (
+        ("start", "커밋한 공개 기준, 편집 범위와 검사 명령 확인 후 시작"),
+        ("brief", "현재 허용된 작업 한 건만 출력"),
+        ("test", "허용 경로 검사 후 등록된 로컬 테스트 한 번 실행"),
+        ("status", "저장된 상태와 근거만 조회"),
+        ("review", "후보 재검사와 CI 대조 후 별도 Codex 평가"),
+        ("fix", "재현한 위반 한 건에 대한 수정 허가"),
+        ("accept", "평가와 최신 CI 재확인 후 로컬 채택만 기록"),
+    ):
+        parser = sub.add_parser(name, help=help_text)
+        parser.add_argument("task")
+        if name == "review":
+            parser.add_argument("pr", type=int)
+    try:
+        run(cli.parse_args())
+    except (ValueError, KeyError, OSError, TypeError, EOFError, subprocess.SubprocessError, KeyboardInterrupt) as e:
+        print("중단 —", str(e) or "외부 실행 상태를 먼저 확인하세요.", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

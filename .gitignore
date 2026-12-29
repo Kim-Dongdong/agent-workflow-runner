@@ -1,0 +1,58 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE and editor settings
+.idea/
+.vscode/
+*.iml
+*.swp
+*~
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs and local environment
+*.log
+.env
+.env.*
+!.env.example
+
+# Local credentials
+*.pem
+*.key
+credentials.json
+secrets.json
+
+# Personal Claude Code settings (shared plugin files under .claude-plugin/ stay tracked)
+.claude/
+CLAUDE.local.md
+
+# Personal notes and one-off reports
+/notes/
+/private/
+*.local.md
+
+# AWR run state. It normally lives under the Git directory of the target repository;
+# these rules cover worktrees and experiments created next to or inside this folder.
+.awr-*/
+awr-claude/
+
+# Local experiment output
+/scratch/
+/tmp/
+*.orig
+*.rej

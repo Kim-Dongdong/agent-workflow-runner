@@ -1,0 +1,13 @@
+# Text is stored with LF. The working tree gets LF too, except Windows command files.
+* text=auto eol=lf
+
+*.py    text eol=lf
+*.md    text eol=lf
+*.json  text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.csv   text eol=lf
+
+# cmd.exe reads batch files reliably only with CRLF.
+*.cmd   text eol=crlf
+*.bat   text eol=crlf
