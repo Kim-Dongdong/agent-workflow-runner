@@ -42,6 +42,13 @@ jobs:
 
       # Syntax check, per-file test processes, and the comparison of collected and executed test ids.
       # No network, model or account is used. No secret is configured for this workflow.
+      # The default TEMP of the Windows runner contains an 8.3 short name (C:\Users\RUNNER~1\...).
+      # AWR refuses files whose resolved path differs from the path as given, so repositories that the
+      # tests create under such a folder are refused. See D-14 in docs/roadmap.md. Until that is
+      # decided in operational code, the tests use the runner's temp folder, which has no short name.
       - name: Offline regression
         shell: pwsh
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: python -B tools/ci_regression.py

@@ -78,7 +78,9 @@ python -B -m unittest tests.test_dependencies
 
 ### CI
 
-`.github/workflows/ci.yml`이 `main` 푸시, pull request, 수동 실행에서 위 스크립트를 Windows runner의 Python 3.12에서 실행한다. 필수 검사 이름은 `offline-regression`이다. 로컬 개발과 시험에 쓴 Python은 3.9.7이며, 로컬 결과와 CI 결과는 서로 다른 환경의 결과로 구분해 적는다. CI의 Python 버전은 검증 환경이고 플러그인의 지원 범위를 바꾸는 선언이 아니다. 워크플로에는 비밀값이 없고 저장소 읽기 권한만 쓴다.
+`.github/workflows/ci.yml`이 `main` 푸시, pull request, 수동 실행에서 위 스크립트를 Windows runner의 Python 3.12에서 실행한다. 필수 검사 이름은 `offline-regression`이다. 로컬 개발과 시험에 쓴 Python은 3.9.7이며, 로컬 결과와 CI 결과는 서로 다른 환경의 결과로 구분해 적는다. CI의 Python 버전은 검증 환경이고 플러그인의 지원 범위를 바꾸는 선언이 아니다.
+
+CI는 테스트의 임시 폴더를 runner의 작업용 임시 폴더로 지정한다. Windows runner의 기본 임시 폴더 경로에는 8.3 짧은 이름이 들어 있고, 그 아래에 만든 저장소에서는 AWR의 파일 검사가 정상 파일을 거절한다([로드맵](../roadmap.md)의 D-14). 이 지정은 테스트를 바꾸지 않고 실행 위치만 바꾼다. 짧은 이름이 든 경로에서의 동작은 CI가 확인하지 않는 영역으로 남는다. 워크플로에는 비밀값이 없고 저장소 읽기 권한만 쓴다.
 
 플러그인 정적 검증은 CI에 포함하지 않는다. Claude Code CLI의 설치가 필요하고, 로그인 없는 runner에서의 동작을 확인하지 않았기 때문이다. 변경을 올리기 전에 로컬에서 실행한다.
 
