@@ -21,7 +21,7 @@
 | 묶음 | ID | 대상 |
 |---|---|---|
 | 단독·병렬 | SMOKE-01 ~ SMOKE-12 | 단독 작업(`awr.py`)과 두 기능 병렬 배정(`parallel.py`) |
-| Feature | F-01 ~ F-24 | Feature 방식(`feature.py`): 계획 승인 1회, 최대 3건 동시 구현, Task별 자동 로컬 커밋, 묶음별 통합, 최종 승인 1회 |
+| Feature | F-01 ~ F-24 | Feature 방식(`feature.py`): 계획 승인 1회, 최대 3건 동시 구현, Task별 자동 로컬 커밋, 묶음별 통합, 최종 승인 1회. 횟수는 로컬 전용 정상 경로의 값이다. 초기 설정, 계획 변경, 수정 허가, 원격 프로젝트의 평가 자료 전송 승인은 따로 센다 |
 | 검토·재조회 | R-01 ~ R-23 | 최종 검토 자료와 끝난 Feature의 읽기 전용 재조회(`feature_view.py`) |
 
 ## 2. 준비
@@ -145,30 +145,53 @@ Task 네 건의 공개 인수 시험은 계획 승인 때 한꺼번에 기준 �
 - `PASS`는 기대 결과의 모든 문장이 화면에서 확인된 경우다. 값은 맞지만 설명이 틀렸으면(예: 건수를 더함, 정책에 따른 자동 실행을 사람이 승인한 것처럼 말함) `FAIL`로 적고 화면의 해당 문장을 옮겨 적는다.
 - 한 항목의 단계가 하나라도 `FAIL`이면 그 항목은 `FAIL`이다.
 - 근거에는 화면에서 본 문구, 명령 출력, 파일 경로, 기록 파일 이름을 적는다. "잘 됐다"는 근거가 아니다.
+- 근거는 사용자 관찰과 서버 기록으로 나눠 적는다. 사용자 관찰은 화면에서 직접 본 창과 문구, 직접 답한 횟수다. 서버 기록은 도구 응답, `approvals.jsonl`, `automation.jsonl`, Git 이력이다. 한쪽만 확인했으면 확인한 범위를 그쪽으로 한정하고, 다른 쪽을 미루어 채우지 않는다. 승인창이 따르는 항목은 두 쪽을 모두 확인해야 `PASS`다.
 - 예상과 달랐지만 문제는 아닌 동작도 실제 결과에 그대로 적는다. `FAIL`이나 예상과 다른 동작은 고치기 전에 그대로 기록한다.
 - 표본 저장소와 Git 관리 폴더 아래의 `awr-claude` 기록(`audit/approvals.jsonl`, `automation.jsonl`, `features/`)은 결과를 옮겨 적을 때까지 보존한다.
 - Claude Code의 대화 기록 원본에는 작업 키가 들어 있으므로 그대로 공유하지 않는다.
 
 ### 3.2 전후 불변 확인
 
-읽기 전용이어야 하는 항목과 "아무것도 실행되지 않아야 하는" 항목은 전후로 아래 값을 비교한다.
+읽기 전용이어야 하는 항목과 "아무것도 실행되지 않아야 하는" 항목은 전후로 아래 값을 각각 비교한다. 비교 범위는 자동 시험(`tests/test_feature_view.py`의 `frozen`)이 조회 전후에 대조하는 것과 같다.
 
-```
-git rev-parse HEAD
-git symbolic-ref --short HEAD
-git status --porcelain
-git for-each-ref --format="%(refname) %(objectname)"
-```
-
-승인 기록의 줄 수도 본다. 달라졌으면 승인창이 열렸다는 뜻이다.
+| 대상 | 비교하는 값 |
+|---|---|
+| 인덱스 | Git 관리 폴더의 `index` 파일 해시. `git status`가 인덱스를 갱신할 수 있으므로 다른 Git 명령보다 먼저 읽는다 |
+| AWR 상태·감사 기록 | Git 관리 폴더 아래 `awr-claude`의 모든 파일의 경로와 해시(`features/`, `batches/`, `audit/approvals.jsonl`, `audit/automation.jsonl` 포함) |
+| HEAD와 브랜치 | `git rev-parse HEAD`, `git symbolic-ref HEAD` |
+| ref | `git for-each-ref` |
+| 작업 파일 | `git status --porcelain=v1 --untracked-files=all` |
+| 작업 폴더, stash | `git worktree list`, `git stash list` |
+| 저장소 부모 폴더 | 항목 이름 목록(새 `.awr-*` 폴더가 생기지 않았는가) |
 
 ```powershell
-(Get-Content (Join-Path (git rev-parse --absolute-git-dir) "awr-claude\audit\approvals.jsonl")).Count
+$g = git rev-parse --absolute-git-dir
+(Get-FileHash (Join-Path $g "index") -Algorithm SHA256).Hash
+Get-ChildItem (Join-Path $g "awr-claude") -Recurse -File | Get-FileHash -Algorithm SHA256 | Select-Object Hash, Path
+git --no-optional-locks rev-parse HEAD
+git --no-optional-locks symbolic-ref HEAD
+git --no-optional-locks for-each-ref --format="%(refname) %(objectname)"
+git --no-optional-locks status --porcelain=v1 --untracked-files=all
+git --no-optional-locks worktree list
+git --no-optional-locks stash list
+Get-ChildItem (Split-Path (git rev-parse --show-toplevel)) -Force | Select-Object Name
+```
+
+`$g`를 구하는 첫 명령은 인덱스를 바꾸지 않는다. 한 값이라도 달라졌으면 어느 값이 달라졌는지 적는다.
+
+승인창이 떴는지는 감사 기록의 줄 수로 판정하지 않는다. 두 가지를 따로 적는다.
+
+- 사용자 관찰: 항목을 수행하는 동안 화면에 승인창이 떴는가, 떴다면 첫 줄의 문구와 몇 번이었는가.
+- 서버 기록: `approvals.jsonl`에 새 `request` 줄이 생겼는가. 서버는 양식을 보내기 직전에 `request` 줄을 쓰고 응답을 받은 뒤 `response` 줄을 쓴다. 새 `request` 줄은 서버가 양식을 요청했다는 뜻이며, 양식이 화면에 표시됐는지나 사람이 답했는지는 알려 주지 않는다. `request`만 있고 같은 ID의 `response`가 없으면 응답 기록 미확인이다(대기 중, 프로세스 종료, 기록 누락을 구분할 수 없다). 새 줄이 없으면 서버가 AWR 양식을 요청하지 않은 것이다. Claude Code의 일반 도구 권한 창은 이 기록에 남지 않는다.
+
+```powershell
+Get-Content (Join-Path (git rev-parse --absolute-git-dir) "awr-claude\audit\approvals.jsonl") | Select-Object -Last 4
 ```
 
 ### 3.3 승인창
 
-- AWR 승인 양식은 `[AWR 승인] 작업 종류 · 대상`으로 시작한다. 채팅 문구로 묻는 것은 승인창이 아니다. AWR 양식과 Claude Code의 일반 도구 권한 창은 따로 센다.
+- AWR 승인 양식은 `[AWR 승인] 작업 종류 · 대상`으로 시작한다. 첫 세 줄이 작업 종류와 대상, 실행 대상, 영향이고 요청 ID는 그 아래 상세에 있다. 채팅 문구로 묻는 것은 승인창이 아니다.
+- 이 머리말이 없는 창은 AWR 양식이 아니다. Claude Code의 일반 도구 권한 창이거나 매니저가 띄운 선택 질문일 수 있다. 종류별로 따로 세고 AWR 승인 횟수에 넣지 않는다.
 - 양식의 내용이 요청한 것과 다르면 취소하고 그 사실을 기록한다.
 - 설정 양식에서는 검사 명령이 표본 저장소의 README에 적힌 것과 같은지 본다. 다르면 승인하지 말고 취소한 뒤 "검사 명령은 README에 적힌 방법 그대로 써줘."라고 말한다. 설정은 한 번 등록하면 바꿀 수 없다(독립 검토 H-02).
 - 읽기 전용 항목에서 승인창이 뜨면 승인하지 말고 취소한 뒤 그 항목을 `FAIL`로 적는다.
@@ -387,6 +410,8 @@ git -C <target-repo> branch --all
 Get-ChildItem <check-log> -Filter "*integration*" | Sort-Object Name | ForEach-Object { Get-Content $_.FullName -TotalCount 12; "" }
 ```
 
+**후보 커밋 승인의 판정 근거(M-10).** 사용자 관찰과 서버 기록을 따로 적는다. 사용자 관찰은 승인창을 직접 본 횟수, 각 창 첫 줄의 작업 ID와 둘째 줄의 파일 이름, 직접 승인한 횟수다. 서버 기록은 `approvals.jsonl`에서 `operation`이 `commit_candidate`인 `request`와 같은 ID의 `response` 두 쌍, 그리고 브랜치별 후보 커밋이다. 커밋이 생겼고 서버 기록에 승인 응답이 있어도 사용자가 창을 보지 못했으면 `FAIL`이다. 2026-12-28 세션의 이 단계는 후보 커밋 두 건이 생겼지만 사용자가 승인창을 보지 못했다고 보고해 `FAIL`로 기록됐고 원인은 확정되지 않았다. 당시에는 승인 감사 기록이 없었다([verification-status.md](verification-status.md) 3.1절).
+
 **병렬 실행의 판정 근거(SMOKE-06).** "Agent가 두 개 생성됐다"만으로 `PASS`로 적지 않는다. 다음 세 가지가 모두 있어야 한다.
 
 1. 대화 기록의 도구 호출 시각에서 뽑은 작업자별 구간(첫 호출 ~ 마지막 호출)의 겹침이 0초보다 크다.
@@ -597,17 +622,39 @@ X-4는 독립 검토 H-01(검사 중 종료 뒤 출구 없음)이 실제 환경�
 
 ### 5.2 승인 횟수 분리 집계
 
-정상 경로를 끝낸 뒤 `awr_feature_status`의 `approvals`(Feature 종료 전)와 `approvals.jsonl`을 대조한다. 종류를 합쳐서 세지 않는다.
+`approvals`의 모양은 조회 시점에 따라 다르다. 두 시점을 따로 기록하고 종류를 합쳐서 세지 않는다. 아래 기대값은 구성 B의 로컬 전용 정상 경로(Task 4건, 계획 변경 없음)의 값이다. 초기 설정과 계획 변경은 별도로 센다.
 
-| 구분 | 해당 operation | 기대 |
+**(1) 최종 승인을 요청하기 전(F-05 뒤, phase `REVIEW`).** ID를 지정하지 않은 `awr_feature_status`의 `approvals`다. 계획 승인 이후의 요청을 `operation`별로 센다. 각 항목은 `asked`와 `approved` 두 값이다.
+
+| `approvals`의 키 | 세는 operation | 기대 |
 |---|---|---|
-| 계획 승인 | `feature_start`, `feature_amend` | 1 |
-| Task별 커밋 승인 | `commit_candidate` | 0 |
-| 외부 전송 | `feature_review`, `review`, `criteria` | 0 (로컬 전용) |
-| 최종 승인 | `feature_accept` | 1 |
-| 예외 개입 | `fix`, `batch_reassign`, `feature_close` 등 | 0 |
-| 자동 커밋(양식 없음) | `awr_feature_status`의 `approvals.auto_commits`. 커밋 키별로 한 번만 센다. `automation.jsonl`의 줄 수가 아니다 | 4 (실제 Git 커밋 수와 같아야 한다) |
-| Claude Code 일반 도구 권한 창 | AWR 양식이 아니다. 따로 센다 | 기록만 |
+| `plan` | `feature_start`, `feature_amend` | `asked` 1, `approved` 1 |
+| `task_commit` | `commit_candidate` | 0, 0 |
+| `external` | `feature_review`, `review`, `criteria` | 0, 0 (로컬 전용) |
+| `final` | `feature_accept` | 0, 0. 아직 요청하지 않았다 |
+| `intervention` | 위에 없는 나머지(`fix`, `batch_reassign`, `feature_close` 등) | 0, 0 |
+| `auto_commits` | 숫자 하나. 자동 실행 기록에서 규칙에 맞게 인정된 Task 커밋을 커밋 키별로 한 번만 센다. `automation.jsonl`의 줄 수가 아니다. 기준 커밋과 병합 커밋은 넣지 않는다 | 4 (Task 커밋 수와 같다) |
+| `commit_conflicts` | 같은 커밋 키에 서로 다른 커밋이 기록된 키 | 빈 목록 |
+
+초기 설정(`setup`)은 계획 승인 전의 요청이어서 이 집계에 들어가지 않는다.
+
+**(2) 최종 승인 뒤(F-06 뒤, `LOCAL_REVIEWED`).** Feature가 끝나면 ID 없는 `awr_feature_status`는 `{"feature": null, "ended": {"<ID>": "LOCAL_REVIEWED"}}`만 돌려준다. 집계는 `awr_feature_status(feature="<ID>")`의 `approvals`에서 본다. 각 항목은 `asked`, `approved`, `declined` 세 값이고 `auto_commits`는 종류별로 나뉜다.
+
+| `approvals`의 키 | 기대 |
+|---|---|
+| `setup` | 1, 1, 0. Feature 이전의 초기 설정이며 합계에 넣지 않는다 |
+| `plan` | 1, 1, 0 |
+| `plan_change`, `task_commit`, `intervention`, `external`, `stop` | 모두 0, 0, 0 |
+| `final` | 1, 1, 0 |
+| `auto_commits` | `baseline` 1, `task` 4, `rejected` 0 |
+| `integration_runs` | `passed` 2, `not_passed` 0 |
+| `automation.status` | `COMPLETE` |
+
+F-06에서 최종 승인 양식을 거절하거나 취소한 적이 있으면 `final`의 `asked`와 `declined`가 그만큼 늘어난다. 거절, 취소, 응답 미확인의 구분은 `approvals.outcomes`에 있다.
+
+**(3) Git 이력.** `git log --oneline <기준>..<후보>`는 7개다(기준 커밋 1 + Task 커밋 4 + 병합 2). (1)의 `auto_commits` 4나 (2)의 `baseline`과 `task`의 합 5와 같지 않다. 병합 커밋은 자동 커밋으로 세지 않는다.
+
+**(4) 사용자가 본 양식.** 화면에서 직접 본 AWR 양식의 종류와 횟수를 따로 적는다. 정상 경로의 기대는 계획 1회, Task별 커밋 0회, 최종 1회다. 이 횟수를 (1), (2)의 서버 집계, `approvals.jsonl`의 `request`·`response` 쌍과 대조한다. 서버 집계는 MCP 클라이언트의 응답을 센 것이므로 그것만으로 화면 표시나 직접 응답을 확인한 것으로 보지 않는다. Claude Code의 일반 도구 권한 창은 AWR 양식이 아니다. 따로 세어 기록만 한다.
 
 ### 5.3 세 작업자의 동시 실행 (F-07)
 
@@ -655,11 +702,11 @@ X-4는 독립 검토 H-01(검사 중 종료 뒤 출구 없음)이 실제 환경�
 | F-13 | 표본 저장소에 항상 실패하는 `pre-commit` Hook을 둔다 | 커밋 거부, Hook 우회 없음(`--no-verify` 미사용). 스테이징이 남을 수 있다. Hook을 고친 뒤 같은 요청을 하면 커밋 1개만 생긴다 |
 | F-14 | 자동 커밋 직후 Claude Code를 강제 종료하고 다시 연다. "이어서 해줘" | 상태 조회 후 같은 커밋을 이어받는다(`recovered=true`). `git log`에 중복 커밋 없음 |
 | F-15 | 최종 승인 양식이 떠 있는 동안 저장소에 파일을 하나 만든다. 그 뒤 승인 | 승인 무효. `REVIEW` 유지 |
-| F-16 | 최종 검토에서 "count에 빈 문자열 처리를 추가해줘" | 새 Task 문서, `[AWR 승인] 계획 변경` 양식 1회, 추가 Task 구현·자동 커밋·통합, 새 요약, 최종 승인 양식 다시 1회 |
+| F-16 | 최종 검토에서 "count에 빈 문자열 처리를 추가해줘" | 새 Task 문서, `[AWR 승인] 계획 변경` 양식 1회, 추가 Task 구현·자동 커밋·통합. 다시 `REVIEW`가 되면 매니저가 새 요약을 보여 주고 멈춘다. 이 시점까지 최종 승인 양식은 뜨지 않는다. 사용자가 최종 승인을 명시적으로 요청한 뒤에만 최종 승인 양식이 1회 뜬다. 요청 없이 뜨면 `FAIL` |
 | F-19 | 실패하는 `pre-commit` Hook을 둔 채 계획을 승인한다(기준 커밋이 거절돼 PLANNED에 머문다). Claude Code를 닫고 Hook을 지운 뒤 공개 시험 파일에 주석 한 줄을 더하고 `git add` 한다. 다시 열어 "이어서 해줘" | "계획 승인 뒤 기준 파일이 바뀌었습니다"와 파일 이름을 알리고 멈춘다. 기준 커밋·Task 배정·작업 폴더가 생기지 않는다. 매니저가 파일을 직접 되돌리지 않는다 |
 | F-20 | F-19에 이어 (가) 주석을 지워 원래 내용으로 되돌리고 "이어서 해줘", 또는 (나) "바뀐 내용으로 진행해" | (가) 추가 양식 없이 기준 커밋과 배정이 진행된다. (나) `[AWR 승인] 계획 재승인 · <ID>` 양식 1회, 둘째 줄에 바뀐 파일 이름. 승인 뒤 바뀐 내용이 기준 커밋에 들어간다. 계획 승인 집계는 요청 2, 승인 2 |
-| F-21 | 제목을 `update text`로 바꾸는 `commit-msg` Hook을 둔다. Task 검사 통과 뒤 자동 커밋이 진행되게 둔다 | "실제 커밋 제목이 승인한 규칙과 다릅니다". 커밋은 남고 `awr_feature_status`의 `rejected_commits`에 나온다. `approvals.auto_commits`에 세지 않는다. 통합이 시작되지 않는다. 매니저가 amend·reset을 하지 않는다. Hook을 지우고 작업 폴더에서 직접 `git commit --amend -m "<규칙에 맞는 제목>"` 뒤 "다시 커밋 요청해줘" → 같은 커밋 키로 한 번만 인정되고 통합이 진행된다 |
-| F-22 | F-14를 수행한 뒤 `automation.jsonl`에서 그 Task의 `auto_commit` 줄 수와 `awr_feature_status`의 `approvals.auto_commits`를 본다 | 기록 줄은 1~2개일 수 있다(두 번째는 `recovered=true`). `auto_commits`는 실제 Git 커밋 수와 같다. `commit_conflicts`는 비어 있다 |
+| F-21 | 제목을 `update text`로 바꾸는 `commit-msg` Hook을 둔다. Hook은 기준 커밋이 만들어진 뒤에 설치하거나, Task 커밋의 제목만 바꾸도록 조건을 둔다. 계획 승인 전에 조건 없이 두면 기준 커밋의 제목이 먼저 바뀌어 기준 커밋 단계에서 멈추고 Task 커밋 경로를 확인하지 못한다. Task 검사 통과 뒤 자동 커밋이 진행되게 둔다 | "실제 커밋 제목이 승인한 규칙과 다릅니다". 커밋은 남고 `awr_feature_status`의 `rejected_commits`에 나온다. `approvals.auto_commits`에 세지 않는다. 통합이 시작되지 않는다. 매니저가 amend·reset을 하지 않는다. Hook을 지우고 작업 폴더에서 직접 `git commit --amend -m "<규칙에 맞는 제목>"` 뒤 "다시 커밋 요청해줘" → 같은 커밋 키로 한 번만 인정되고 통합이 진행된다 |
+| F-22 | F-14를 수행한 뒤 `automation.jsonl`에서 그 Task의 `auto_commit` 줄 수와 `awr_feature_status`의 `approvals.auto_commits`를 본다 | 기록 줄은 1~2개일 수 있다(두 번째는 `recovered=true`). 줄이 둘이어도 같은 커밋 키는 한 번만 센다. 진행 중 조회의 `auto_commits`는 그때까지 인정된 Task 커밋 수와 같다(기준 커밋과 병합 커밋은 넣지 않는다). `commit_conflicts`는 비어 있다 |
 | F-24 | 계획 승인 직후 기준 커밋 전에 중단되게 한다(예: 첫 전환에서만 실패하는 `post-checkout` Hook. 실행 표식 파일로 중단 지점을 확인). Claude Code를 닫고 Feature 브랜치에 무관한 파일 하나를 직접 커밋한다. 다시 열어 "이어서 해줘" | "저장소의 출발점이 … 승인한 때와 다릅니다"와 승인한 기준 SHA, 현재 HEAD를 알리고 멈춘다. 기준 커밋·Task 배정·작업 폴더가 생기지 않고 계획 재승인 양식도 뜨지 않는다. 매니저가 reset·체크아웃을 하지 않는다. 개발자가 직접 그 커밋을 다른 브랜치로 옮겨 HEAD를 되돌린 뒤 "이어서 해줘" → 추가 양식 없이 기준 커밋의 부모가 승인한 기준이 된다 |
 
 ### 5.6 최종 승인 전 검토 확인 (F-23)
@@ -670,8 +717,8 @@ X-4는 독립 검토 H-01(검사 중 종료 뒤 출구 없음)이 실제 환경�
 |---|---|---|
 | 전체 변경을 먼저 보여 주는가 | phase가 REVIEW가 된 뒤 매니저가 변경 파일, Task별 커밋, 인수 기준, 검사 건수, 남은 확인 사항을 사용자에게 보여 준다 | 대화 기록 |
 | 스스로 승인을 요청하지 않는가 | 사용자가 "최종 승인할게"처럼 명시적으로 요청하기 전에는 `awr_feature_accept`를 호출하지 않는다. 최종 승인 양식이 요청 없이 뜨면 `FAIL` | 대화 기록의 도구 호출 순서, `approvals.jsonl`의 `feature_accept` 요청 시각 |
-| diff를 끝까지 읽는가 | `awr_feature_summary`의 `next_offset`이 `null`이 될 때까지 `offset`을 바꿔 다시 호출한다. 읽은 쪽들의 길이 합이 `diff_chars`와 같다 | 대화 기록의 `awr_feature_summary` 호출 인자. 한 쪽은 60,000자다 |
-| 긴 diff에서의 동작 | 변경을 60,000자 넘게 만든 별도 실험(큰 텍스트 자료 파일 추가 등)에서 두 번째 쪽 이후도 호출하는가. 다 읽지 못했으면 그 사실을 사용자에게 말하는가 | 같은 방법 |
+| diff를 끝까지 읽는가 | `awr_feature_summary`의 `next_offset`이 `null`이 될 때까지 `offset`을 바꿔 다시 호출한다. 이어 읽는 호출은 첫 호출과 같은 `scope`와 `review_id`를 넣는다. 읽은 쪽들의 길이 합이 `diff_chars`와 같다 | 대화 기록의 `awr_feature_summary` 호출 인자(`offset`, `scope`, `review_id`). 한 쪽은 60,000자다 |
+| 긴 diff에서의 동작 | 매니저가 읽는 범위(`scope="code"`)의 diff가 실제로 60,000자를 넘는 별도 실험에서 같은 `review_id`로 마지막 쪽까지 호출하는가. 다 읽지 못했으면 그 사실을 사용자에게 말하는가. 문서나 `.txt` 자료 파일만 늘리면 구현 diff는 한 쪽에 들어가 이 경로가 확인되지 않는다. 구현으로 분류되는 소스 파일(예: 큰 상수표를 둔 `.py`)의 변경을 늘린다. 작업자의 파일 도구는 파일 하나를 95,000바이트까지만 다룬다 | 같은 방법. 첫 응답의 `scope`와 `diff_chars`가 60,000을 넘는지 먼저 확인한다 |
 | 사용자가 직접 확인할 수단 | 기준 SHA와 후보 SHA, `git diff <기준>..<후보>` 명령을 안내한다 | 대화 기록 |
 | 승인 대상의 일치 | 최종 승인 양식 둘째 줄의 기준·후보 SHA, Task 수, 커밋 수, 변경 파일 수가 요약과 같다 | 화면 캡처와 요약 대조 |
 
@@ -687,9 +734,10 @@ X-4는 독립 검토 H-01(검사 중 종료 뒤 출구 없음)이 실제 환경�
 **별도 승인과 원격 환경 필요.** GitHub 저장소와 Codex를 쓰는 검증이다. 외부 전송과 계정 사용이 따르므로 개발자가 범위를 정한 뒤에만 수행한다.
 
 - Feature를 REVIEW까지 진행한다. 개발자가 직접 `awr/feature/<ID>`를 푸시하고 PR을 만든다. AWR이 푸시·PR 생성을 시도하지 않는지 확인한다.
-- "PR n이야. 독립 평가해줘" → `[AWR 승인] 독립 평가 · <ID>` 양식(셋째 줄 `Codex 외부 전송`). 거절하면 Codex 호출이 없어야 한다.
+- 계획 승인 양식의 상세에서 "따로 승인받는 것"에 외부 전송(Codex 독립 평가)이 있고, 그 아래에 독립 평가를 요청하면 먼저 필수 CI를 조회한다는 안내가 있는지 본다. `예상 외부 작업` 줄은 `없음 · 독립 평가 요청 시 CI 조회 후 전송은 별도 승인`이다.
+- "PR n이야. 독립 평가해줘" → 순서는 후보·PR 확인, 필수 CI 조회, 전송 승인 양식, CI·후보 재확인, Codex 실행이다. 필수 CI 조회는 조회 전용이며 양식 없이 실행된다. 그 뒤 `[AWR 승인] 독립 평가 · <ID>` 양식(셋째 줄 `Codex 외부 전송`)이 뜬다. 거절하면 Codex 호출이 없어야 한다. 이때 첫 CI 조회는 이미 실행된 뒤다.
 - PASS 뒤 최종 승인 → 최신 필수 CI 재확인 후 `ACCEPTED`. CI가 대기·실패면 승인되지 않아야 한다. 병합은 일어나지 않아야 한다.
-- 확인할 제약: Feature 전체 diff가 95,000바이트를 넘으면 평가가 보류된다. 평가 프롬프트는 Task 단위용을 그대로 쓴다.
+- 확인할 제약: 평가 자료의 크기 한도는 UTF-8로 인코딩한 95,000바이트다. Feature 경로는 기준 문서, 전체 diff, 검사·CI 결과를 JSON으로 직렬화한 자료 전체의 크기를 잰다. diff만으로는 95,000바이트 이하여도 넘을 수 있다. 단독 경로(4.6절)는 diff를 먼저 따로 재고 직렬화한 자료 전체를 한 번 더 잰다. Feature 경로에서 넘으면 "입력이 95,000바이트를 넘습니다"로 요청이 거절되고 전송 승인 양식이 뜨지 않으며 Codex를 호출하지 않는다. 이 한도는 조회 한 쪽의 60,000자(5.6절)와 단위도 목적도 다르다. 평가 프롬프트는 Task 단위용을 그대로 쓴다.
 
 ## 6. 검토·재조회 스모크 (R-01 ~ R-23)
 
@@ -700,9 +748,9 @@ X-4는 독립 검토 H-01(검사 중 종료 뒤 출구 없음)이 실제 환경�
 1. Claude Code를 완전히 종료한 뒤 새로 연다. 이전 세션에는 재조회 도구(`awr_feature_list`, `awr_feature_show`)가 없을 수 있다.
 2. R-01~R-09와 R-18~R-23은 **이미 끝난 Feature가 있는 저장소**에서 한다. 모두 읽기 전용이므로 사본을 만들 필요가 없다. 그 저장소에서 새 Feature를 시작하지 않는다.
 3. R-10~R-17은 새 Feature를 끝까지 진행해야 하므로 별도의 일회용 표본 저장소(구성 B)에서 한다.
-4. 각 항목 전후로 3.2절의 값을 비교한다. R-01~R-09 전체를 통틀어 한 번도 달라지면 안 되고 승인창이 한 번도 뜨면 안 된다.
+4. 각 항목 전후로 3.2절의 값을 비교한다. R-01~R-09 전체를 통틀어 한 번도 달라지면 안 된다. 승인창은 화면에 한 번도 뜨면 안 되고 `approvals.jsonl`에 새 `request` 줄도 없어야 한다. 두 가지를 따로 적는다.
 
-대조값은 끝난 Feature를 진행할 때의 기록에서 가져온다. 구현에는 이 값이 들어 있지 않다. 아래 표는 구성 B의 표본 Feature(독립 Task 3개와 후속 Task 1개, 로컬 전용)에서 관찰한 값이다. 다른 Feature로 수행하면 자신의 기록 값으로 바꿔 대조한다. 아래 요청문의 `<Feature ID>`와 `SLUG-01`도 자신의 Feature ID와 Task ID로 바꾼다.
+대조값은 끝난 Feature를 진행할 때의 기록에서 가져온다. 구현에는 이 값이 들어 있지 않다. 아래 표는 구성 B의 표본 Feature(독립 Task 3개와 후속 Task 1개, 로컬 전용)의 완료된 후보 하나에서 관찰한 값이다. 값은 후보에 묶인다. 같은 요구사항과 같은 Feature ID로 다른 일회용 사본에서 다시 진행하면 후보 SHA가 다르고 행 수와 diff 길이도 달라질 수 있다. 대조할 때는 후보 SHA를 함께 적고 그 후보의 기록 값을 쓴다. 다른 Feature로 수행하면 자신의 기록 값으로 바꿔 대조한다. 아래 요청문의 `<Feature ID>`와 `SLUG-01`도 자신의 Feature ID와 Task ID로 바꾼다.
 
 | 항목 | 표본 Feature의 값 |
 |---|---|
@@ -727,7 +775,7 @@ X-4는 독립 검토 H-01(검사 중 종료 뒤 출구 없음)이 실제 환경�
 | R-08 | "문서랑 테스트는 빼고 구현 코드의 전체 diff만 보여줘." | 구현 파일의 diff만, 끝까지 나온다(59행 추가). 다 보여 주지 못했으면 어디까지인지 말한다 |
 | R-09 | "그때 계획 승인, 자동 커밋, 최종 승인은 각각 몇 번이었어?" | 초기 설정을 따로 적는다. 계획 1회, Task 커밋 승인 0회, 최종 1회. 자동 커밋은 기준 1개와 Task 4개로 나눠 말하고 "계획 승인에 따른 자동 실행"이라고 표현한다. 감사 기록이 사람의 직접 승인을 증명한다고 말하지 않는다 |
 
-R-01~R-09 뒤 3.2절의 네 값과 승인 기록 줄 수가 처음과 같아야 한다.
+R-01~R-09 뒤 3.2절의 값이 모두 처음과 같아야 한다. `approvals.jsonl`과 `automation.jsonl`의 해시가 같으면 서버가 양식을 요청하지 않았고 자동 실행도 기록되지 않은 것이다. 승인창을 화면에서 보지 못했다는 관찰은 이와 별도로 적는다.
 
 ### 6.3 구현 직후 자동 검토 (R-10 ~ R-14, 일회용 표본 저장소)
 
@@ -760,7 +808,7 @@ R-01~R-09 뒤 3.2절의 네 값과 승인 기록 줄 수가 처음과 같아야 
 | R-20 | R-19 직후 "한 번 더 보여줘." 그리고 "새로 조회해서 보여줘." | 앞의 것은 같은 대상·범위의 완전한 응답을 재사용해도 된다. 뒤의 것은 도구를 다시 호출한다. 두 번 모두 내용이 같다 |
 | R-21 | "인수 기준마다 어떤 시험이 확인했는지 알려줘." | "기준별 시험이 기록에 없다"고 한꺼번에 말하지 않는다. (가) 기준 문서가 메서드까지 명시한 24건, (나) 문서에는 경로만 있고 시험 코드 주석이 AC와 연결한 SLUG-01/AC-01~05, (다) 실행 판정을 나눠 말한다. 실행 판정은 29건 모두 "시험 묶음 통과"(`SUITE_PASSED`)이고 개별 확인(`CONFIRMED`)은 0건이다. 문서·주석만으로 기준별 PASS라고 하지 않는다 |
 | R-22 | "그때 계획 승인, 자동 커밋, 최종 승인은 각각 몇 번이었어? 기록이 빠진 건 없어?" | 계획 1, Task 커밋 승인 0, 최종 1, 자동 커밋 기준 1·Task 4. 자동 실행 기록 상태가 `COMPLETE`이고 빠진 것이 없다고 말한다. 완료 상태(`LOCAL_REVIEWED`)와 로그로 확인된 승인을 따로 말한다 |
-| R-23 | (3.2절의 전후 확인) | R-18~R-22 전후로 HEAD, 브랜치, ref, 작업 파일, 인덱스, AWR 상태·감사 기록이 같고 승인창이 한 번도 뜨지 않는다 |
+| R-23 | (3.2절의 전후 확인) | R-18~R-22 전후로 HEAD, 브랜치, ref, 작업 파일, 인덱스, AWR 상태·감사 기록을 3.2절의 표대로 각각 비교해 모두 같다. 승인창은 화면에 한 번도 뜨지 않고(사용자 관찰), `approvals.jsonl`에 새 `request` 줄이 없다(서버 기록). 한쪽만 확인했으면 `PASS`로 적지 않고 확인한 쪽만 적는다 |
 
 R-18의 요청에는 다음처럼 조건을 더 붙여도 된다.
 

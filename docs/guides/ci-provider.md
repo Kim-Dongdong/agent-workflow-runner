@@ -145,7 +145,7 @@ python <plugin-root>\awr.py setup team/subgroup/repo --check "unit" --check "int
 - `id`가 양의 정수가 아니거나(불리언 포함) 다른 검사와 같다.
 - `status`가 `"completed"`가 아니다. `conclusion`이 `"success"`가 아니다.
 
-`tests/test_provider.py`의 `test_invalid_receipts`가 이 조건들을 하나씩 확인한다.
+`tests/test_provider.py`의 `test_invalid_receipts`가 대표 사례를 확인한다. 다른 저장소, 닫힌 PR, 다른 SHA, 실수 PR 번호, 추가 필드, 검사 개수 불일치, 잘못된 `id`, 중복되거나 필수가 아닌 이름, 완료되지 않았거나 성공이 아닌 검사, 검사의 SHA 불일치다. 위 목록의 모든 조건과 모든 자료형을 하나씩 열거하지는 않는다. JSON 객체가 아닌 출력, 중복 키, 배열이 아닌 `checks`는 이 시험에 없다.
 
 통과하면 AWR은 다음 형태로 정리해 보관한다. 이 값이 평가 자료에 들어가고, 채택 때 다시 조회한 결과와 완전히 같은지 대조된다. 검사가 다시 실행되어 `id`가 바뀌면 성공 상태여도 채택이 보류된다.
 

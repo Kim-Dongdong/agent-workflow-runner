@@ -54,4 +54,4 @@ Claude Code를 최상위 중앙 매니저로 쓴다. 사용자는 하나의 자�
 
 구현됨. 매니저 지침은 `agents/manager.md`, 매니저를 메인 Agent로 지정해 Claude Code를 시작하는 부분은 `launch.py`에 있다.
 
-결정 시점(2026-12-27)에는 실제 Claude Code에서의 동작을 확인하지 않은 상태였다. 그 뒤에 실제 Claude Code에서 수행한 확인의 범위와 결과는 [스모크 테스트](../testing/smoke-tests.md)를 따른다.
+결정 시점(2026-12-27)에는 실제 Claude Code에서의 동작을 확인하지 않은 상태였다. 그 뒤에 실제 Claude Code에서 수행한 확인의 절차는 [스모크 테스트](../testing/smoke-tests.md)를, 범위와 결과는 [검증 현황](../testing/verification-status.md)을 따른다. `launch.py`가 넘기는 실행 인자는 오프라인 시험으로 확인한다(`tests/test_launch.py`).

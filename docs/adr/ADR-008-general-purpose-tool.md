@@ -51,7 +51,7 @@ AWR을 특정 기술 스택이나 프로젝트에 맞추지 않고, 프로젝트
 
 부분 구현이다.
 
-결정 시점(2026-12-27)의 설정은 저장소 식별자, 필수 검사 이름, 검사 명령 하나뿐이었다. 2026-12-28에 Feature 방식의 동시 구현 상한을 낮추는 선택 키 `feature_limit`이 추가됐다([ADR-012](ADR-012-feature-concurrency-limit.md)). 설정 항목은 [설정 안내](../guides/configuration.md)에 있다.
+결정 시점(2026-12-27)의 설정은 저장소 식별자, 필수 검사 이름, 검사 명령 하나뿐이었다. 2026-12-28에 Feature 방식의 동시 구현 상한을 낮추는 선택 키 `feature_limit`이 추가됐다([ADR-012](ADR-012-feature-concurrency-limit.md)). 현재 `project.json`의 키는 `repo`, `required`, `test`, `adapter`와 선택 키 `feature_limit`이다(`awr.py`의 setup). 등록한 설정은 덮어쓰지 않으며 바꾸는 도구가 없다. 설정 항목은 [설정 안내](../guides/configuration.md)에 있다.
 
 다음은 미구현이다. 계획은 [로드맵](../roadmap.md)에 있다.
 

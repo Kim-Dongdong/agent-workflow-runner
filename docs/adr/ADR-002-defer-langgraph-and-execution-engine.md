@@ -34,7 +34,7 @@ AWR이 왜 별도의 오케스트레이션 프레임워크나 실행 엔진 없�
 
 장점
 
-- 설치 의존성이 없다. Python 표준 라이브러리, Git, Claude Code만 있으면 된다.
+- 설치 의존성이 없다. Python 표준 라이브러리, Git, Claude Code만 있으면 된다. 이 조건은 로컬 전용 사용 기준이다. 원격 저장소의 필수 CI 조회에는 `gh` 또는 등록한 조회 스크립트가, 기준 검토와 독립 평가에는 Codex CLI가 추가로 필요하다(`ci_gate.py`, `provider.py`, `assessment.py`).
 - 구조가 단순하다.
 
 단점과 트레이드오프

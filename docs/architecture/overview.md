@@ -26,7 +26,7 @@ Agent는 MCP 도구를 호출해 절차를 진행하고, 도구는 조건이 맞
 | `worker` | `agents/worker.md` | 읽기·검색, 편집 | 단독 작업의 구현 또는 수정 한 건 |
 | `parallel-worker` | `agents/parallel-worker.md` | `awr_lane_list`, `awr_lane_read`, `awr_lane_write`, `awr_lane_done` | 격리된 작업 사본에서 Task 하나를 구현. 백그라운드 실행 |
 
-`parallel-worker`는 일반 파일 도구가 없다. 파일 읽기와 쓰기를 MCP 서버에 요청하고, 서버가 그 Task에 허용된 경로인지 확인한 뒤 대신 수행한다. `worker`와 `manager`는 Claude Code의 파일 도구를 직접 쓰므로, 범위 위반은 사후의 변경 목록 검사로 잡는다.
+`parallel-worker`는 일반 파일 도구가 없다. 파일 읽기와 쓰기를 MCP 서버에 요청하고, 서버가 확인한 뒤 대신 수행한다. 확인 범위는 읽기와 쓰기가 다르다. 기존 파일 읽기에는 경로·형식·크기 제한만 적용하고, 쓰기와 아직 없는 파일의 확인에는 그 Task의 편집·보호 범위를 추가로 적용한다([설정](../guides/configuration.md)). `worker`는 Claude Code의 파일 도구를 직접 쓰므로 범위 위반은 사후의 변경 목록 검사로 잡는다. `manager`에도 편집 도구가 있다. 하위 Agent가 물려받도록 열어 둔 것이며 지침은 Manager의 직접 편집을 금지한다. 이 금지는 지침이고 서버가 강제하지 않는다.
 
 Skill 두 개(`skills/plan`, `skills/work`)는 초기 버전의 수동 실행 경로다. 현재의 주 경로는 `manager` Agent다.
 
@@ -41,7 +41,7 @@ Skill 두 개(`skills/plan`, `skills/work`)는 초기 버전의 수동 실행 �
 | `approval.py` | 승인 양식의 머리말 구성, 승인·자동 실행 감사 기록 |
 | `awr.py` | 저장소 설정, 단독 작업의 상태 기계, 기준 문서 해석, 범위 검사 |
 | `dependencies.py` | 선언 기반 의존성·충돌 계산, 실행 묶음 계산 |
-| `parallel.py` | 두 기능 병렬 배정, worktree와 작업 키 관리 |
+| `parallel.py` | 두 기능 병렬 배정, Feature 묶음(Task 1~3건)의 배정, worktree와 작업 키 관리 |
 | `lane_files.py` | 병렬 작업자의 파일 읽기·쓰기 대리와 경로·내용 제한 |
 | `feature.py` | Feature 방식: 계획, 배정, 자동 커밋, 통합, 최종 승인 |
 | `feature_view.py` | 진행 중이거나 종료된 Feature의 읽기 전용 조회 |
@@ -85,7 +85,7 @@ AWR은 대상 저장소에 플러그인 파일을 두지 않는다. 대상 저�
 4. CI 상태와 후보 SHA 재확인
 5. Codex 평가 실행
 
-AWR은 푸시, PR 생성, 병합, 원격 리뷰 게시를 하지 않는다.
+AWR은 원격 푸시, PR 생성, 원래 브랜치나 원격 브랜치로의 병합, 원격 리뷰 게시를 하지 않는다. Feature 방식의 묶음 통합은 이와 다르다. 검증한 후보를 합친 결과로 로컬의 Feature 브랜치를 옮기며, 후보가 둘 이상인 묶음에서는 병합 커밋이 생긴다.
 
 ## 신뢰 경계
 

@@ -8,7 +8,7 @@
 
 - [ADR-004](ADR-004-deterministic-control-layer.md)의 "위조 불가 승인"을 "모델이 위조할 수 없는 승인"으로 한정하고, 자체 구현 영역에 승인 감사 기록을 더했다.
 - [ADR-009](ADR-009-minimize-developer-intervention.md)의 승인 대상과 횟수는 바꾸지 않았다. ADR-009의 승인 등급 정책이 결정되면 이 ADR을 다시 본다.
-- [ADR-011](ADR-011-feature-plan-approval-and-auto-commit.md)은 이 ADR의 승인 양식과 감사 기록을 그대로 쓰고, 자동 실행 기록을 별도 파일로 둔다.
+- [ADR-011](ADR-011-feature-plan-approval-and-auto-commit.md)은 이 ADR의 승인 양식과 감사 기록을 그대로 쓰고, 자동 실행 기록을 별도 파일로 둔다. 이 ADR을 결정할 때는 감사 기록을 읽어 실행 여부를 정하는 코드가 없었다. ADR-011부터 Feature의 자동 단계는 계획에 승인 요청 ID가 있으면 감사 기록에서 그 승인을 대조한다(`feature.py`의 `Feature.authorize`).
 
 ## Context
 
@@ -29,6 +29,8 @@ Claude Code Auto mode, MCP Elicitation 승인, 승인 정책과 횟수, 승인 �
 
 1. 모든 승인 요청과 그 결과를 Git 관리 폴더의 `awr-claude/audit/approvals.jsonl`에 덧붙인다. 요청은 양식을 보내기 전에, 결과는 작업을 실행하기 전에 기록한다. 기록에 실패하면 실행하지 않는다.
 2. 모든 승인 양식의 첫 줄을 `[AWR 승인] 작업 종류 · 대상`으로 통일하고, 부작용과 요청 ID를 본문 위쪽에 둔다.
+
+2번의 배치는 결정 당시의 것이다. 실제 화면이 양식의 처음 3줄만 보여 준 관찰 뒤에 배치를 바꿨다([승인 문제 조사](../engineering/approval-investigation.md) 사례 3). 현재 양식은 첫 3줄이 작업 종류와 대상, 실행 대상, 영향이고, 요청 ID 전체는 `── 상세 ──` 아래 첫 행에 있다(`approval.py`의 `form`). 머리말과 요청 ID를 양식에 넣는다는 결정은 그대로다.
 
 재현 실험에서 승인 수단 자체의 결함이 확인되지 않았으므로 구조를 바꿀 근거가 없다고 판단했다. 확인된 문제는 기록 부재와 식별성 부족이고, 둘 다 기존 공통 승인 경로(`mcp_wire.py`의 `ask`) 안에서 해결된다.
 
@@ -56,6 +58,7 @@ Claude Code Auto mode, MCP Elicitation 승인, 승인 정책과 횟수, 승인 �
 
 - 기록은 MCP 클라이언트가 보낸 응답과 서버의 판정이다. 사람이 직접 승인했다는 증명이 아니다.
 - 동기 Elicitation Hook이나 ElicitationResult Hook이 낸 응답도 같은 모양으로 기록된다.
+- 요청 줄만 있고 응답 줄이 없으면 확인되는 것은 응답 기록이 없다는 사실뿐이다. 양식이 아직 대기 중일 수도, 프로세스가 끝났을 수도, 줄이 누락됐을 수도 있다. 기록만으로 화면 표시 여부, 사람이 누른 횟수, 작업의 성공 여부를 확정할 수 없다.
 - 기록 파일은 평문이며 같은 사용자 권한으로 고칠 수 있다.
 - 기록 저장이 실패하면 승인된 작업도 멈춘다.
 

@@ -5,7 +5,7 @@ AWR 저장소의 개발 절차, 브랜치와 커밋 규칙, 변경을 올리기 
 ## 개발 환경
 
 - Python 3.8 이상 (표준 라이브러리만 사용한다. 외부 패키지를 추가하지 않는다)
-- Git 2.40 이상
+- Git 2.41 이상. 회귀 테스트에 `git --attr-source`(2.41부터 제공)를 실제 Git으로 실행하는 항목이 있다. 로컬 개발과 시험은 2.48.1, CI는 2.56.1에서 했고 그보다 낮은 버전에서는 전체 회귀를 실행해 보지 않았다.
 - 플러그인 정적 검증에는 Claude Code CLI
 
 별도의 설치 단계는 없다. 저장소를 받은 뒤 루트에서 테스트를 실행한다.
@@ -16,6 +16,8 @@ claude plugin validate --strict .
 ```
 
 실행 방법과 범위는 [테스트 전략](docs/testing/strategy.md)에 있다.
+
+위 Git 버전은 이 저장소를 개발하고 테스트할 때의 기준이다. AWR을 사용하는 대상 저장소의 요구사항은 다르다. 통합 검증에는 `git merge-tree --write-tree`가 필요하고, 종료된 Feature의 diff를 비교 대상 커밋의 `.gitattributes`에 고정하는 기능만 2.41 이상을 요구한다. 2.41 미만에서는 이 고정을 하지 않고 조회 결과의 `gaps`에 경고를 넣는다. 사용 환경의 요구사항은 [시작하기](docs/guides/getting-started.md)에 있다.
 
 ## 개발 절차
 
@@ -114,7 +116,8 @@ claude plugin validate --strict .
 
 - 플러그인 버전은 `.claude-plugin/plugin.json`의 `version`과 `mcp_wire.py`의 `serverInfo`에 있다. 두 값을 함께 바꾼다.
 - 버전 변경은 릴리스 커밋에서만 한다. `CHANGELOG.md`의 Unreleased를 해당 버전으로 옮긴다.
-- 태그는 `v<major>.<minor>.<patch>` 형식이다.
+- 릴리스 태그는 `v<major>.<minor>.<patch>` 형식이며 버전을 바꾼 릴리스 커밋에만 붙인다.
+- 검증용 기준선 태그는 `baseline-YYYYMMDD` 형식이다. 문서와 구현의 대조, 전체 회귀를 마친 시점의 커밋을 가리키는 표시이며 릴리스가 아니다. 플러그인 버전을 바꾸지 않는다.
 
 ## 보안
 
