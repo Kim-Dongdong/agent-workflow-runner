@@ -43,7 +43,7 @@ AWR을 어떤 수준에서 무엇으로 검증하는지, 자동 테스트를 어
 | `test_feature_fix.py` | 계획 승인 뒤의 기준·HEAD 변경, 커밋 제목 검증, 복구 시 중복 집계 |
 | `test_feature_view.py`, `test_feature_view_wire.py` | 검토 자료와 종료된 Feature 조회, 조회의 읽기 전용 보장 |
 | `test_feature_view_fix.py` | 작업 폴더 속성, 감사 기록 누락, 무관한 기록 손상, 파일·폴더 경계 |
-| `test_baseline_fix.py` | 원격 Feature 계획 승인 양식의 CI 조회 안내(선조회, 전송 승인, 재확인)와 로컬 계획에 원격 절차가 없는지, 독립 평가의 실제 호출 순서, `git --attr-source` 사용 기준의 2.40·2.41 경계와 그 미만에서의 경고 |
+| `test_baseline_fix.py` | 원격 Feature 계획 승인 양식의 CI 조회 안내(선조회, 전송 승인, 재확인)와 로컬 계획에 원격 절차와 독립 평가 승인 안내가 없는지, 로컬 독립 평가 요청이 양식·CI·평가 없이 거절되는지, 나중에 승인받을 수 있는 변경과 Feature 안에서 고정인 설정의 구분, 독립 평가의 실제 호출 순서, `git --attr-source` 사용 기준의 2.40·2.41 경계와 그 미만에서의 경고, 진행 중·종료 뒤의 요약과 커밋 조회에서 `attributes.basis`가 고정 여부와 맞는지 |
 | `test_short_path.py` | 같은 저장소를 폴더의 다른 표기(Windows 8.3 짧은 이름, 없으면 정션이나 심볼릭 링크)로 열었을 때 단독 검사, 기준·후보 커밋, 병렬 기준 문서, Feature 진행과 재개가 같은 결과를 내는지. 저장소 안쪽의 링크와 다른 표기는 계속 거절하는지 |
 | `test_launch.py` | 실행기 |
 

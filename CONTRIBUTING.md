@@ -17,7 +17,7 @@ claude plugin validate --strict .
 
 실행 방법과 범위는 [테스트 전략](docs/testing/strategy.md)에 있다.
 
-위 Git 버전은 이 저장소를 개발하고 테스트할 때의 기준이다. AWR을 사용하는 대상 저장소의 요구사항은 다르다. 통합 검증에는 `git merge-tree --write-tree`가 필요하고, 종료된 Feature의 diff를 비교 대상 커밋의 `.gitattributes`에 고정하는 기능만 2.41 이상을 요구한다. 2.41 미만에서는 이 고정을 하지 않고 조회 결과의 `gaps`에 경고를 넣는다. 사용 환경의 요구사항은 [시작하기](docs/guides/getting-started.md)에 있다.
+위 Git 버전은 이 저장소를 개발하고 테스트할 때의 기준이다. AWR을 사용하는 대상 저장소의 요구사항은 다르다. 통합 검증에는 `git merge-tree --write-tree`가 필요하고, 진행 중이거나 종료된 Feature의 검토 자료 diff를 비교 대상 커밋의 `.gitattributes`에 고정하는 기능만 2.41 이상을 요구한다. 2.41 미만에서는 이 고정을 하지 않고 조회 결과의 `gaps`에 경고를 넣는다. 사용 환경의 요구사항은 [시작하기](docs/guides/getting-started.md)에 있다.
 
 ## 개발 절차
 

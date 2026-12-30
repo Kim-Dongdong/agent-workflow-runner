@@ -6,7 +6,7 @@ AWR을 설치하고 대상 저장소에서 첫 기능을 끝까지 진행하는 
 
 | 도구 | 용도 | 비고 |
 |---|---|---|
-| Git | 브랜치, worktree, 통합 검증 | `git merge-tree --write-tree`를 지원해야 한다. 종료된 기능의 diff를 비교 대상 커밋의 `.gitattributes`에 고정하는 기능(`git --attr-source`)은 2.41 이상에서만 쓴다. 2.41 미만에서는 고정하지 않고 조회 결과에 경고를 넣는다 |
+| Git | 브랜치, worktree, 통합 검증 | `git merge-tree --write-tree`를 지원해야 한다. 진행 중이거나 종료된 Feature의 검토 자료 diff를 비교 대상 커밋의 `.gitattributes`에 고정하는 기능(`git --attr-source`)은 2.41 이상에서만 쓴다. 2.41 미만에서는 고정하지 않고 조회 결과에 경고를 넣는다. 이때 diff와 바이너리 표시는 현재 작업 폴더의 `.gitattributes`를 따른다 |
 | Python 3.8 이상 | MCP 서버와 실행기 | `python` 명령이 Python 3을 가리켜야 한다. 추가 패키지 없음 |
 | Claude Code | 대화와 Agent 실행 | 로그인돼 있어야 한다 |
 | `gh` (선택) | GitHub PR과 Actions 검사 조회 | 로그인과 읽기 권한 |
