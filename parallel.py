@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import awr
+import check_runner
 import dependencies
 import integration
 import lane_files
@@ -270,7 +271,8 @@ class Batch:
         for t in self.tasks:
             try:
                 with self.lane(t) as state:
-                    row = {k: state[k] for k in ("phase", "mode", "fixes", "at", "local", "candidate") if k in state}
+                    row = {k: state[k] for k in ("phase", "mode", "fixes", "at", "local", "candidate", "launch")
+                           if k in state}
                     row.update(head=head(), changes=scope(state), branch=self.data["branches"][t],
                                uncommitted=scope(dict(state, base_sha=head())), working_dir=str(Path.cwd()))
                     if state["phase"] == "READY":
@@ -295,7 +297,7 @@ class Batch:
                     **({"feature": self.feature} if self.feature else {}))
 
     def tests(self):
-        ready = []
+        ready, seen, absent = [], {}, []
         for t in self.tasks:
             with self.lane(t) as s:
                 if s["phase"] != "READY":
@@ -304,19 +306,72 @@ class Batch:
                 require(record["done"] and record["attempt"] == s["fixes"]
                         and record["fingerprint"] == awr.changes(s), "두 작업의 제출과 변경 내용을 확인하세요.")
                 ready.append(t)
+                seen[t] = s["at"]
+                try:  # The same look a lane check takes, from inside that lane, before any of them runs.
+                    check_runner.resolve(s["profile"]["test"], avoid=[self.home])
+                except check_runner.NotStarted as stop:
+                    absent.append(f"{t}: {check_runner.describe(stop.record())}")
         require(ready, "새로 제출한 작업이 없습니다. 진행 중인 검사는 반복하지 않습니다.")
+        require(not absent, "어떤 작업의 검사도 시작하지 않았습니다. " + " ".join(absent) + check_runner.RETRY)
 
         def execute(t):
             cmd = [sys.executable, "-B", str(Path(__file__).resolve()), self.id, t]
-            p = subprocess.run(cmd, cwd=self.workspace / t, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return p.returncode
+            try:
+                process = subprocess.Popen(cmd, cwd=self.workspace / t, stdin=subprocess.DEVNULL,
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                return None, False  # No process was created, so this lane's check cannot have run.
+            try:
+                return check_runner.wait(process), True
+            except (OSError, subprocess.SubprocessError):
+                return None, True
 
         with ThreadPoolExecutor(max_workers=len(self.tasks) if self.data["parallel_tests"] else 1) as pool:
-            exit_codes = dict(zip(ready, pool.map(execute, ready)))
+            outcome = dict(zip(ready, pool.map(execute, ready)))
         status = self.status()
-        status["check_exit"] = exit_codes
+        status["check_exit"] = {t: code for t, (code, _) in outcome.items()}
+        notes = {}
+        for t, (code, created) in outcome.items():
+            note = self.unstarted(t, code, created, status["lanes"][t], seen[t])
+            if note:
+                notes[t] = note
+        if notes:
+            status["check_notes"] = notes
         return status
+
+    def unstarted(self, t, code, created, row, seen):
+        """Why a lane's check did not run, only when the lane's own record agrees that it did not.
+
+        A lane that reports "not started" while its record says otherwise, and a lane whose check process
+        gave no exit code, are reported as unclear and left exactly as they are."""
+        idle = row.get("phase") == "READY" and row.get("at") == seen
+        if not created and idle:
+            return dict(stage="child", started=False, reason=(
+                "이 작업의 검사 프로세스를 만들지 못해 검사를 시작하지 않았습니다." + check_runner.RETRY))
+        if code == check_runner.OUTPUT and idle:  # The lane's own process said which preparation failed.
+            why = check_runner.describe(dict(program=self.data["profile"]["test"][0], kind="output"))
+            return dict(stage="prepare", started=False, reason=why + check_runner.RETRY)
+        if code == check_runner.EXIT["prepare"] and idle:
+            with self.lane(t) as s:
+                test = s["profile"]["test"]
+                try:
+                    check_runner.resolve(test, avoid=[self.home])
+                    why = f"검사 실행 파일 `{test[0]}`을(를) 실행할 준비를 하지 못해 검사를 시작하지 않았습니다."
+                except check_runner.NotStarted as stop:
+                    why = check_runner.describe(stop.record())
+            return dict(stage="prepare", started=False, reason=why + check_runner.RETRY)
+        launch = row.get("launch")
+        if (code == check_runner.EXIT["spawn"] and row.get("phase") == "READY" and row.get("at") != seen
+                and isinstance(launch, dict) and launch.get("stage") == "spawn"):
+            return dict(stage="spawn", started=False, reason=check_runner.describe(launch) + check_runner.RETRY)
+        # A check that ran left its result in the lane's record during this request. That record is the
+        # answer whatever the process ended with (a failed check ends it with 1), and no note is needed.
+        if code is not None and row.get("at") != seen and row.get("phase") in ("TESTED", "LOCAL_FAILED"):
+            return None
+        # Everything else is a combination this server cannot explain. It is never called "not started".
+        return dict(stage="unknown", started=None, reason=(
+            "검사 프로세스의 결과를 확인하지 못했습니다. 실행됐는지 알 수 없어 기록을 그대로 두었습니다. "
+            "다시 요청하기 전에 이 작업의 상태를 확인하세요."))
 
     def evidence(self, check_ci):
         self.base_ok()
@@ -503,4 +558,7 @@ if __name__ == "__main__":
     # lock across the entire group and has checked both submissions.
     require(len(sys.argv) == 3 and re.fullmatch("[0-9a-f]{12}", sys.argv[1])
             and dependencies.TASK.fullmatch(sys.argv[2]), "병렬 검사 인자가 다릅니다.")
-    awr.run(SimpleNamespace(op="test", task=sys.argv[2]), batch=sys.argv[1])
+    try:
+        awr.run(SimpleNamespace(op="test", task=sys.argv[2]), batch=sys.argv[1])
+    except check_runner.NotStarted as stop:
+        sys.exit(check_runner.exit_code(stop))  # The parent reads this together with the lane's record.

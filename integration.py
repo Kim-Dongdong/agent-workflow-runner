@@ -3,9 +3,10 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 import tempfile
 import time
+
+import check_runner
 
 
 class _Blocked(Exception):
@@ -143,21 +144,21 @@ def integrate(base_sha: str, candidates: dict, test: list, env: dict, feature=Fa
             snapshot = _git(repo, "commit-tree", tree, "-m", "AWR disposable integration")
             _git(repo, "checkout", "-q", "--detach", snapshot)
             _check_snapshot(repo, snapshot)
-            argv = list(test)
-            if argv[0] == "python":
-                argv[0] = sys.executable
+            run_env = {**_git_env(), **env}
+            # Looked up as the check itself will run: in the combined tree, with the check's own PATH.
+            argv = check_runner.resolve(list(test), cwd=repo, env=run_env, avoid=[source])
             started = time.monotonic()
             # Output never reaches the caller. A Feature run keeps it only to read the test count.
             with tempfile.TemporaryFile(dir=str(temp_root)) if feature else open(os.devnull, "wb") as sink:
-                result = subprocess.run(argv, cwd=repo, env={**_git_env(), **env},
-                                        stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT)
+                process = check_runner.spawn(argv, test[0], cwd=repo, env=run_env, stdin=subprocess.DEVNULL,
+                                             stdout=sink, stderr=subprocess.STDOUT)
+                code = check_runner.wait(process)
                 if feature:
                     sink.seek(0)
                     report["tests"] = executed(sink.read())
-            report.update(exit_code=result.returncode,
-                          elapsed_seconds=round(time.monotonic() - started, 3))
+            report.update(exit_code=code, elapsed_seconds=round(time.monotonic() - started, 3))
             _check_snapshot(repo, snapshot)
-            if result.returncode:
+            if code:
                 report.update(status="TEST_FAILED", reason="두 후보를 합친 상태에서 검사가 실패했습니다."
                               if not feature else "모든 후보를 합친 상태에서 검사가 실패했습니다.")
             elif report.get("tests") == 0:
@@ -166,6 +167,11 @@ def integrate(base_sha: str, candidates: dict, test: list, env: dict, feature=Fa
                 report.update(status="PASS", reason="임시 통합 트리에서 지정한 검사가 통과했습니다.")
     except _Blocked as exc:
         report.update(status="BLOCKED", reason=str(exc))
+    except check_runner.NotStarted as stop:
+        # The combined tree was built but its check never ran. Nothing is retried.
+        report.update(status="BLOCKED", launch=stop.record(), reason=(
+            "통합 검사를 시작하지 못했습니다. " + check_runner.describe(stop.record())
+            + " 후보와 원래 브랜치는 그대로입니다. 환경을 고친 뒤 통합을 다시 요청하세요."))
     except (OSError, ValueError, subprocess.SubprocessError):
         report.update(status="BLOCKED", reason="임시 저장소 생성·검사·정리 중 오류가 발생했습니다.")
     return report

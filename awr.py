@@ -10,6 +10,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import check_runner
 from approval import form
 from assessment import command, digest, encoded, evaluate, parse, reject_sensitive, validate
 from integration import executed
@@ -158,25 +159,62 @@ def check_report(state, sha):
             "저장된 보고서의 후보 및 기준을 확인하세요.")
 
 
-def check_test(profile, quiet=False, count=False):
-    print("로컬 검사를 실행합니다.", flush=True)
-    start = time.monotonic()
-    argv = profile["test"].copy()
-    if argv[0] == "python":
-        argv[0] = sys.executable
+def registered_root(batch):
+    """The folder AWR was started in, asked from one of that assignment's lane worktrees.
+
+    It is the worktree whose own records hold the assignment and name that folder as its home. Git's
+    main worktree is not assumed: AWR may have been started in a linked worktree of the repository."""
+    require(isinstance(batch, str) and re.fullmatch("[0-9a-f]{12}", batch), "병렬 작업의 배정 정보가 다릅니다.")
+    for line in git("worktree", "list", "--porcelain").splitlines():
+        if not line.startswith("worktree "):
+            continue
+        folder = Path(line.split(" ", 1)[1])
+        found = subprocess.run(["git", "-C", str(folder), "rev-parse", "--absolute-git-dir"],
+                               stdin=subprocess.DEVNULL, capture_output=True)
+        if found.returncode:
+            continue  # A worktree whose folder is gone.
+        plan = Path(found.stdout.decode("utf-8").strip()) / "awr-claude" / "batches" / batch / "plan.json"
+        try:
+            data = read(plan)
+        except (OSError, ValueError):  # Not this worktree's assignment, or not readable.
+            continue
+        if isinstance(data, dict) and data.get("id") == batch and data.get("home") == str(folder.resolve()):
+            return str(folder.resolve())
+    require(False, "병렬 작업을 배정한 작업 폴더를 찾지 못했습니다.")
+
+
+def check_test(profile, quiet=False, count=False, before=None, home=None):
+    """Run the registered check once.
+
+    Everything that can fail without running the check happens first. before() is then called, which
+    is where the caller records that the check is under way. NotStarted with stage "prepare" therefore
+    means nothing was recorded, and stage "spawn" means the record exists but no process ever did."""
+    program = profile["test"][0]
+    # home: the folder AWR was started in, when this check runs in a lane of it. Otherwise it is this folder.
+    argv = check_runner.resolve(profile["test"], avoid=[home] if home else ())
     env = dict(os.environ, **profile.get("test_env", {}))
-    if count:
+    try:
         # A Feature task keeps the output only long enough to read how many tests ran.
-        with tempfile.TemporaryFile() as sink:
-            ret = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT,
-                                 env=env).returncode
+        sink = tempfile.TemporaryFile() if count else None
+    except OSError:
+        raise check_runner.NotStarted("prepare", program, "output") from None
+    try:
+        if before:
+            before()
+        print("로컬 검사를 실행합니다.", flush=True)
+        start = time.monotonic()
+        # Do not let a child process inject output into the MCP stdio channel.
+        output = (subprocess.DEVNULL if quiet else None) if sink is None else sink
+        process = check_runner.spawn(argv, program, stdin=subprocess.DEVNULL, stdout=output,
+                                     stderr=output if sink is None else subprocess.STDOUT, env=env)
+        result = {"exit_code": check_runner.wait(process), "seconds": round(time.monotonic() - start, 2)}
+        if sink is not None:
             sink.seek(0)
-            tests = executed(sink.read())
-        return {"exit_code": ret, "seconds": round(time.monotonic() - start, 2), "tests": tests}
-    # Do not let a child process inject output into the MCP stdio channel.
-    output = subprocess.DEVNULL if quiet else None
-    ret = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=output, stderr=output, env=env).returncode
-    return {"exit_code": ret, "seconds": round(time.monotonic() - start, 2)}
+            result["tests"] = executed(sink.read())
+        return result
+    finally:
+        if sink is not None:
+            sink.close()
 
 
 def same_head(sha):
@@ -310,8 +348,19 @@ def run(args, ask=None, *, integration_failure=False, batch=None):
             return brief
         require(paths, "변경된 파일이 없습니다.")
         tested = changes(state)
-        save("TESTING")
-        result = check_test(profile, quiet=ask is not None, count=bool(state.get("feature")))
+
+        def under_way():
+            state.pop("launch", None)  # Why an earlier attempt did not start stays in its own record.
+            save("TESTING")
+
+        try:
+            result = check_test(profile, quiet=ask is not None, count=bool(state.get("feature")), before=under_way,
+                                home=registered_root(batch) if batch else None)
+        except check_runner.NotStarted as stop:
+            if stop.stage == "spawn":
+                # Known not to have run: this permission's one check is still unused. Nothing is retried.
+                save("READY", launch=stop.record())
+            raise
         require(tested == changes(state), "검사 중 작업 파일이 바뀌었습니다. 검사를 채택하지 않습니다.")
         require(sha == head(), "검사 도중 HEAD가 변경됐습니다.")
         empty = result.get("tests") == 0  # Known to have run nothing. An unknown count stays unknown.
@@ -354,7 +403,8 @@ def run(args, ask=None, *, integration_failure=False, batch=None):
                   ("수정 회차", f"{ticket['attempt']}/3")],
                  files="있음 · 수정자가 기준의 EDIT 범위에서 수정")
         require(head() == sha, "HEAD가 변경됐습니다.")
-        for key in ("candidate", "ci", "report", "usage", "local", "review_seconds", "input_hash", "tested_hash"):
+        for key in ("candidate", "ci", "report", "usage", "local", "review_seconds", "input_hash", "tested_hash",
+                    "launch"):
             state.pop(key, None)
         save("READY", mode="fix", ticket=ticket, spent=seconds, fixes=ticket["attempt"], work_sha=sha)
         return
@@ -391,7 +441,7 @@ def run(args, ask=None, *, integration_failure=False, batch=None):
     require(not re.search(r"(?m)^(?:Binary files |GIT binary patch|.*mode (?:120000|160000)$)", patch),
             "바이너리, 심볼릭 링크와 하위 모듈은 수동 검토하세요.")
     reject_sensitive(patch)
-    result = check_test(profile, quiet=ask is not None)
+    result = check_test(profile, quiet=ask is not None, home=registered_root(batch) if batch else None)
     same_head(sha)
     if result["exit_code"]:
         save("LOCAL_FAILED", local=result)
