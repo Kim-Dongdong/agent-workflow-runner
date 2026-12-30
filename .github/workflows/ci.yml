@@ -13,16 +13,29 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONIOENCODING: utf-8
+  PYTHONUTF8: "1"
+  # How many jobs share the test files. Keep it equal to the length of the matrix below.
+  # If the two differ, a shard is missing or refuses its number and the check fails.
+  SHARDS: "4"
+
 jobs:
-  # The job name is the required check name. Keep it stable.
-  offline-regression:
-    name: offline-regression
+  # The test files are split over these jobs by tools/ci_regression.py. Each job runs its share,
+  # one file per process, and uploads a report of the test ids that ran.
+  # No network, model or account is used by the tests. No secret is configured for this workflow.
+  # TEMP is left as the runner sets it. On the Windows runner it is believed to contain an 8.3
+  # short name (C:\Users\RUNNER~1\...); the logs do not print it. If so, the suite also covers
+  # repositories reached through such a path. tests/test_short_path.py covers it either way.
+  shard:
+    name: regression (${{ matrix.shard }})
     runs-on: windows-latest
-    timeout-minutes: 60
-    env:
-      PYTHONDONTWRITEBYTECODE: "1"
-      PYTHONIOENCODING: utf-8
-      PYTHONUTF8: "1"
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - name: Check out
         uses: actions/checkout@v7
@@ -40,11 +53,52 @@ jobs:
           python --version
           git --version
 
-      # Syntax check, per-file test processes, and the comparison of collected and executed test ids.
-      # No network, model or account is used. No secret is configured for this workflow.
-      # TEMP is left as the runner sets it. On the Windows runner it is believed to contain an 8.3
-      # short name (C:\Users\RUNNER~1\...); the logs do not print it. If so, the suite also covers
-      # repositories reached through such a path. tests/test_short_path.py covers it either way.
-      - name: Offline regression
+      - name: Offline regression (shard ${{ matrix.shard }} of ${{ env.SHARDS }})
         shell: pwsh
-        run: python -B tools/ci_regression.py
+        run: python -B tools/ci_regression.py --shard "${{ matrix.shard }}/$env:SHARDS" --report "shard-${{ matrix.shard }}-of-$env:SHARDS.json"
+
+      # Uploaded after a failure too, so that the check below can say what went wrong.
+      - name: Upload the shard report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: shard-${{ matrix.shard }}
+          path: shard-${{ matrix.shard }}-of-${{ env.SHARDS }}.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  # The job name is the required check name. Keep it stable.
+  # It collects every test id again and compares them with the reports of all shards: a shard that
+  # failed, did not run or did not report, and a test that no shard ran, fail this job.
+  # `always()` matters: a skipped job would count as a passed required check.
+  offline-regression:
+    name: offline-regression
+    needs: shard
+    if: always()
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Download the shard reports
+        uses: actions/download-artifact@v8
+        with:
+          pattern: shard-*
+          path: shard-reports
+          merge-multiple: true
+
+      # Runs even when no report could be downloaded, so that the summary names the missing shards.
+      - name: Compare the shard reports with the collected tests
+        if: always()
+        shell: pwsh
+        env:
+          SHARD_JOBS_RESULT: ${{ needs.shard.result }}
+        run: python -B tools/ci_regression.py --verify shard-reports --shards $env:SHARDS
