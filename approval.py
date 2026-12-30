@@ -108,7 +108,8 @@ def automate(folder, event, **facts):
 
     These lines are not approvals. No person answered a form for them, so they never go
     into approvals.jsonl. Mostly identifiers, hashes and file names. An automatic commit also
-    stores its commit message, the requested message and the commit rule that was applied."""
+    stores its commit message, the requested message and whether they met the commit rule.
+    The rule itself stays in the plan record."""
     try:
         _append(folder, "automation.jsonl", dict(
             event=event, at=datetime.now(timezone.utc).isoformat(timespec="milliseconds"), **facts))
