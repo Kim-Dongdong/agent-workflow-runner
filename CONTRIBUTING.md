@@ -26,7 +26,7 @@ claude plugin validate --strict .
 3. **작업 브랜치 생성.** `main`에서 분기한다.
 4. **구현과 테스트.** 결함 수정은 수정 전 코드에서 실패하는 테스트를 먼저 작성한다.
 5. **PR 작성.** 템플릿의 항목을 채운다.
-6. **CI 확인.** `offline-regression` 검사가 성공해야 한다.
+6. **CI 확인.** `offline-regression` 검사가 성공해야 한다. CI는 테스트 파일을 네 job(`regression (1)`~`regression (4)`)으로 나눠 실행하고, `offline-regression`이 네 결과를 모아 전체 테스트가 한 번씩 실행됐는지 대조한다. 조각 하나만 실패해도 이 검사가 실패한다.
 7. **리뷰.**
 8. **승인과 병합.**
 9. **변경 기록 갱신.** 사용자가 알아야 할 변경은 `CHANGELOG.md`의 Unreleased에 적는다.
