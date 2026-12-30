@@ -87,6 +87,7 @@ stateDiagram-v2
     READY --> TESTING: test
     TESTING --> TESTED: 검사 통과
     TESTING --> LOCAL_FAILED: 검사 실패
+    TESTING --> READY: 검사 프로세스 생성 실패
     TESTED --> REVIEWING: review 승인
     TESTED --> LOCAL_FAILED: 후보 재검사 실패
     REVIEWING --> PASS
@@ -101,8 +102,9 @@ stateDiagram-v2
 | 전이 | 조건 |
 | --- | --- |
 | 시작 → `READY` | 작업 폴더가 깨끗하다. 기준 문서가 현재 HEAD에 커밋돼 있다. 같은 Task ID의 기록이 없다. 문서에 `[DEPENDS]`가 있으면 값이 `NONE`이다. 승인 뒤 HEAD가 그대로다 |
-| `READY` → `TESTING` | HEAD가 `work_sha`와 같다. 변경 파일이 있고 모두 `[EDIT]` 범위 안, 보호 경로 밖이다 |
+| `READY` → `TESTING` | HEAD가 `work_sha`와 같다. 변경 파일이 있고 모두 `[EDIT]` 범위 안, 보호 경로 밖이다. 검사 실행 파일을 찾았고 검사 출력을 받을 준비가 됐다. 이 준비가 실패하면 기록을 남기지 않고 사유와 함께 거절하며 상태는 `READY` 그대로다 |
 | `TESTING` → `TESTED` / `LOCAL_FAILED` | 검사 명령의 종료 코드. 검사 전후로 변경 파일의 지문과 HEAD가 같아야 결과를 기록한다 |
+| `TESTING` → `READY` (미기동) | 운영체제가 검사 프로세스의 생성을 거부한 경우에만. 사유를 `launch` 필드에 적은 기록을 한 건 덧붙인다. 설정, 작업 모드, 수정 허가 내용, 수정 횟수는 그대로다. 자동으로 다시 실행하지 않는다. 프로세스가 만들어진 뒤의 실패에는 적용하지 않는다([ADR-014](../adr/ADR-014-check-not-started.md)) |
 | `TESTED` → `REVIEWING` | `repo`가 `local`이 아니다. 작업 폴더가 깨끗하다. HEAD가 `work_sha`의 후손인 새 커밋이다. 이 SHA의 `call-<SHA>.lock`이 없다. diff에 바이너리·심볼릭 링크·하위 모듈이 없다. 후보에서 검사를 다시 실행해 통과한다. 필수 CI가 이 SHA에서 통과했다. 승인 전후의 CI 근거가 같다 |
 | `REVIEWING` → `PASS` / `FAIL` / `INCONCLUSIVE` | 평가 보고서가 형식에 맞고 후보 SHA·기준 지문·입력 지문이 일치하면 보고서의 판정을 따른다. 해석할 수 없거나 근거가 맞지 않으면 `INCONCLUSIVE`다 |
 | `PASS` → `ACCEPTED` | HEAD가 후보와 같다. 저장된 보고서를 다시 검증한다. 승인 뒤 CI를 다시 조회한 결과가 평가 때의 근거와 같다 |
@@ -273,7 +275,8 @@ AWR은 `git reset`, `git commit --amend`, 다른 브랜치로의 체크아웃, �
 | 승인 뒤 `project.json`이 바뀜 | 자동 단계를 실행하지 않음 | 설정을 되돌리거나 Feature를 중단하고 새로 계획 |
 | 승인형 커밋(`awr_commit`, `awr_batch_baseline`)의 결과 확인 실패 | 스테이징이나 커밋이 남을 수 있음. 복구·재시도 없음 | `git status`, `git log -1`로 확인 |
 | 병렬 배정의 통합 기록이 `RUNNING`으로 남음 | 다시 통합하지 않음 | 상태 확인 뒤 배정 종료 |
-| 검사나 평가 도중 프로세스가 끊겨 Task가 `TESTING` 또는 `REVIEWING`으로 남음 | 그 상태에서 나가는 전이가 없음 | 배정·Feature는 종료(중단)할 수 있다. 단독 작업은 종료 도구가 없다 |
+| 검사나 평가 도중 프로세스가 끊겨 Task가 `TESTING` 또는 `REVIEWING`으로 남음. 검사하는 동안 작업 파일이나 HEAD가 바뀐 경우도 `TESTING`으로 남는다 | 그 상태에서 나가는 전이가 없음 | 배정·Feature는 종료(중단)할 수 있다. 단독 작업은 종료 도구가 없다 |
+| 검사 실행 파일을 찾지 못했거나 검사 프로세스를 만들지 못함 | 수동 복구가 필요하지 않다. 상태는 `READY`이고 사유가 응답에 나온다 | 실행 파일을 쓸 수 있게 한 뒤 같은 작업의 검사를 다시 요청한다. 등록한 명령 자체가 틀렸다면 바꿀 방법이 없다 |
 | 평가가 `INCONCLUSIVE`이거나 호출 뒤 끊김 | 같은 후보로 다시 평가하지 않음 | 수동 검토. Feature는 Task 추가로 후보가 바뀌면 다시 평가할 수 있다 |
 | 배정 준비 도중 실패 | 일부 브랜치·worktree가 남을 수 있음 | 상태 확인 뒤 종료. 남은 브랜치와 폴더는 직접 정리 |
 
@@ -300,4 +303,4 @@ AWR은 `git reset`, `git commit --amend`, 다른 브랜치로의 체크아웃, �
 - `tests/test_parallel.py`: 두 Task의 전이, 재배정과 작업 키, 통합 뒤 수정, 기준 변경.
 - `tests/test_integration.py`: 임시 저장소 통합과 실제 저장소에서의 재구성.
 
-"수동 복구가 필요한 상황" 가운데 단독 작업이 `REVIEWING`으로 남는 경우는 시험이 있다. `tests/test_workflow.py`의 `test_interruption_no_duplicate_even_after_missing_last_record`가 평가 호출 중 중단된 뒤 상태가 `REVIEWING`으로 남고 같은 후보를 다시 호출하지 않는 것을 확인한다. `TESTING`으로 남는 경우, 통합 기록이 `RUNNING`으로 남는 경우, 묶음을 만든 직후 기록이 끊기는 경우는 코드의 조건문에서 확인한 것이며 `tests/`에서 대응하는 시험을 찾지 못했다(미검증).
+"수동 복구가 필요한 상황" 가운데 단독 작업이 `REVIEWING`으로 남는 경우는 시험이 있다. `tests/test_workflow.py`의 `test_interruption_no_duplicate_even_after_missing_last_record`가 평가 호출 중 중단된 뒤 상태가 `REVIEWING`으로 남고 같은 후보를 다시 호출하지 않는 것을 확인한다. `TESTING`으로 남는 경우 가운데 두 가지는 `tests/test_check_launch.py`가 확인한다: 시작된 검사의 종료를 기다리다 실패한 경우와 검사하는 동안 작업 파일이 바뀐 경우다. 같은 파일이 검사를 시작하지 못한 경우의 전이와 사유 전달도 확인한다. 실행 도중 서버가 끝나 `TESTING`으로 남는 경우, 통합 기록이 `RUNNING`으로 남는 경우, 묶음을 만든 직후 기록이 끊기는 경우는 코드의 조건문에서 확인한 것이며 `tests/`에서 대응하는 시험을 찾지 못했다(미검증).
