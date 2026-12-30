@@ -439,9 +439,16 @@ class View:
 
     @staticmethod
     def attributes(source):
-        return dict(pinned=_pins(), source=source,
-                    basis="비교 대상 커밋에 들어 있는 .gitattributes만 적용한다. 작업 폴더의 미커밋 속성, 사용자 전역 속성, "
-                          "시스템 속성은 쓰지 않는다. 저장소의 .git/info/attributes와 diff 관련 Git 설정은 고정하지 못한다.")
+        """What decided how files were compared. source is the compared commit whether or not Git pinned to it."""
+        limits = " 저장소의 .git/info/attributes와 diff 관련 Git 설정은 고정하지 못한다."
+        if _pins():
+            return dict(pinned=True, source=source,
+                        basis="비교 대상 커밋에 들어 있는 .gitattributes만 적용한다. 작업 폴더의 미커밋 속성, 사용자 전역 속성, "
+                              "시스템 속성은 쓰지 않는다." + limits)
+        return dict(pinned=False, source=source,
+                    basis="이 Git은 속성을 커밋에 고정하지 못한다(2.41 미만). source는 비교 대상 커밋일 뿐이고, 속성은 현재 작업 폴더의 "
+                          ".gitattributes를 미커밋 변경까지 포함해 따른다. 그래서 diff와 바이너리 판정이 달라질 수 있다. "
+                          "사용자 전역 속성과 시스템 속성은 쓰지 않는다." + limits)
 
     def page(self, old, new, offset, paths, notes, changed=()):
         diff, replaced = _patch(old, new, paths, changed)
