@@ -59,7 +59,7 @@
 | `features/<ID>/0000N.json` | Feature의 전이마다 | `phase`, `plan_hash`, 통합을 마친 Task(`done`), 현재 묶음(`wave`), Task별 커밋(`commits`), 묶음별 통합 결과(`integrations`), 기준 커밋들(`baselines`), 마지막 검증 결과(`tip`), 평가 결과(`review`) |
 | `final.json` | 최종 승인 | `phase`(`ACCEPTED` 또는 `LOCAL_REVIEWED`), 최초 기준, 후보, 검토 식별자, Task별 커밋, 계획 ID 목록, 통합 시도 목록, 최종 CI 근거, 승인 요청 ID. `merged`는 항상 `false` |
 | `audit/approvals.jsonl` | 승인 양식을 띄울 때와 응답을 받을 때 | 요청 행(도구, 대상, 양식 본문의 해시, 작업 폴더)과 응답 행(승인 여부, 응답 시간) |
-| `audit/automation.jsonl` | 자동 커밋, 묶음 통합, Feature 작업자의 파일 도구 호출 | `auto_commit`, `auto_commit_rejected`, `integrate`, `lane` 이벤트. 식별자·해시·파일 이름만 담는다 |
+| `audit/automation.jsonl` | 자동 커밋, 묶음 통합, Feature 작업자의 파일 도구 호출 | `auto_commit`, `auto_commit_rejected`, `integrate`, `lane` 이벤트. 대부분 식별자·해시·파일 이름이다. 자동 커밋 줄은 Git에 저장된 커밋 메시지(`message`), 요청한 메시지(`requested_message`), 커밋 규칙 판정(`rule_ok`)도 담는다 |
 
 `automation.jsonl`의 행은 승인이 아니다. 사람이 양식에 답한 일이 아니므로 `approvals.jsonl`에 섞지 않는다.
 
@@ -73,7 +73,7 @@
 - **감사 기록.** JSON Lines에 한 줄씩 덧붙이고 `fsync`한다. 앞 줄이 중단으로 잘려 있으면 새 줄을 별도 줄로 시작하고, 읽을 때 해석할 수 없는 줄은 건너뛴다. 감사 기록을 쓰지 못하면 해당 요청을 중단한다.
 - **저장소 단위 잠금.** 읽기 전용이 아닌 도구 호출은 `control.lock`에 대한 비대기 OS 잠금(Windows는 `msvcrt.locking`, 그 외는 `flock`)을 잡고 실행한다. 이미 잡혀 있으면 기다리지 않고 "같은 저장소에서 다른 매니저가 처리 중입니다"로 끝낸다. 잠금은 승인 양식의 응답을 기다리는 동안에도 유지된다. `awr_overview`, `awr_status`, `awr_batch_plan`, `awr_batch_status`, `awr_feature_plan`, `awr_feature_status`, `awr_feature_summary`, `awr_feature_list`, `awr_feature_show`는 잠금 없이 실행한다. `project.json`이 아직 없을 때(최초 `awr_setup`)도 잠금을 잡지 않는다.
 
-지문은 모두 SHA-256이다. 객체의 지문은 키를 정렬한 JSON 문자열에 대해 계산한다.
+AWR이 직접 계산하는 지문은 SHA-256이다. 객체의 지문은 키를 정렬한 JSON 문자열에 대해 계산한다. 예외는 Git blob ID다. Feature 계획의 기준 파일(`baseline.blobs`)과 자동 커밋 근거의 `blobs`는 `git hash-object`가 내는 값이며, 해시 알고리즘은 저장소의 객체 형식을 따른다.
 
 ## 상태와 전이
 
@@ -181,7 +181,7 @@ stateDiagram-v2
 
 Feature는 계획 승인 한 번으로 여러 단계를 양식 없이 실행한다. 그래서 자동 단계마다 지금 하려는 일이 승인한 계획 안에 있는지 서버가 확인한다.
 
-모든 자동 단계(기준 커밋, 묶음 시작, 자동 커밋, 통합, 평가, 최종 승인)의 공통 검사는 다음과 같다.
+자동 단계(기준 커밋, 묶음 시작, 자동 커밋, 통합)는 실행 전에 아래 공통 검사(`Feature.authorize`)를 거친다. 독립 평가, 최종 승인, 계획 변경과 재승인은 자동 단계가 아니다. 각각 별도의 승인 양식을 받는 단계이며, 양식을 만들기 전에 같은 공통 검사를 거친다. 평가와 최종 승인은 서로 다른 단계다. 평가는 전송 승인을 받아 `review`를 기록하고, 최종 승인은 따로 요청해 따로 승인받는다.
 
 1. 현재 `phase`가 그 단계를 허용한다.
 2. 지금의 `project.json`이 계획에 저장된 승인 당시 설정과 같다.
@@ -219,7 +219,7 @@ Feature에서 기준 커밋과 Task별 후보 커밋은 계획 승인의 범위 
 2. `git add`, 스테이징 상태 재확인, `git commit --only`를 실행한다. Hook은 평소대로 실행된다.
 3. HEAD의 부모가 기록한 HEAD인지, 브랜치, 커밋에 든 파일 목록, Git이 저장한 blob 해시, 커밋 뒤 작업 폴더가 깨끗한지를 확인한다.
 4. Git이 실제로 저장한 메시지를 읽어 승인한 규칙과 대조한다.
-5. `automation.jsonl`에 한 줄을 쓴다(계획 ID와 차수, 승인 요청 ID, 직전 HEAD, 커밋 SHA, 파일, 메시지 지문, `tested_hash`, 실행 건수 등).
+5. `automation.jsonl`에 한 줄을 쓴다(계획 ID와 차수, 승인 요청 ID, 직전 HEAD, 커밋 SHA, 파일, 저장된 메시지와 그 지문, 요청한 메시지, 규칙 판정, `tested_hash`, 실행 건수 등).
 6. `<키>.result.json`을 저장한다.
 7. Feature 상태 기록의 `commits`에 SHA를 추가한다.
 
@@ -300,4 +300,4 @@ AWR은 `git reset`, `git commit --amend`, 다른 브랜치로의 체크아웃, �
 - `tests/test_parallel.py`: 두 Task의 전이, 재배정과 작업 키, 통합 뒤 수정, 기준 변경.
 - `tests/test_integration.py`: 임시 저장소 통합과 실제 저장소에서의 재구성.
 
-"수동 복구가 필요한 상황" 가운데 `TESTING`·`REVIEWING`으로 남는 경우, 통합 기록이 `RUNNING`으로 남는 경우, 묶음을 만든 직후 기록이 끊기는 경우는 코드의 조건문에서 확인한 것이며 위 시험 파일에서 대응하는 시험을 찾지 못했다(미검증).
+"수동 복구가 필요한 상황" 가운데 단독 작업이 `REVIEWING`으로 남는 경우는 시험이 있다. `tests/test_workflow.py`의 `test_interruption_no_duplicate_even_after_missing_last_record`가 평가 호출 중 중단된 뒤 상태가 `REVIEWING`으로 남고 같은 후보를 다시 호출하지 않는 것을 확인한다. `TESTING`으로 남는 경우, 통합 기록이 `RUNNING`으로 남는 경우, 묶음을 만든 직후 기록이 끊기는 경우는 코드의 조건문에서 확인한 것이며 `tests/`에서 대응하는 시험을 찾지 못했다(미검증).

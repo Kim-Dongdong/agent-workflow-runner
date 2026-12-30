@@ -51,4 +51,4 @@ Native 기능을 기본으로 쓰고, Native가 보장하지 못하는 부분만
 
 부분 반영이다. Subagent, 플러그인, MCP, Skill은 쓰고 있고, 병렬 작업자의 파일 접근은 자체 대리 계층(`lane_files.py`)으로 처리한다. Hook과 Native worktree 격리의 활용 여부는 결정 전이다.
 
-이 결정은 방침이라 별도의 시험 대상이 없다. Native 기능의 실제 동작 확인 결과는 [스모크 테스트](../testing/smoke-tests.md)에 정리한다.
+이 결정은 방침이라 별도의 시험 대상이 없다. Native 기능의 실제 동작을 확인하는 절차는 [스모크 테스트](../testing/smoke-tests.md)에, 확인된 범위와 결과는 [검증 현황](../testing/verification-status.md)에 있다.

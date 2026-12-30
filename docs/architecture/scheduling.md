@@ -69,7 +69,7 @@ Feature의 `limit`은 필수 인자이며 1, 2, 3 중 하나다. 프로젝트 �
 
 ## 묶음 계산
 
-`dependencies.analyze(contracts, limit, done)`이 계산한다. `done`은 이미 통합된 Task로, 선행 조건을 충족시키지만 다시 배치되지는 않는다.
+`dependencies.analyze(contracts, limit=2, done=(), least=2)`가 계산한다. `done`은 이미 통합된 Task의 ID로, 선행 조건을 충족시키는 데만 쓰인다. `analyze`는 `contracts`에 든 Task를 모두 배치하므로, 통합을 마친 Task를 `contracts`에서 빼는 것은 호출자다. Feature는 남은 Task의 문서만 넘긴다(`feature.py`의 `Feature.next`, `_draft`). `least`는 받는 Task 수의 하한이다. 기본값 2는 병렬 배정용이고 Feature는 Task 1건도 계획할 수 있도록 `least=1`을 넘긴다.
 
 1. Task ID를 문자열 순으로 정렬한다.
 2. 각 문서를 파싱해 선행 Task 집합, 편집 경로 목록, 참조·보호 경로 목록, 자원 집합을 얻는다. 누락된 선행 Task와 자기 참조를 여기서 거절한다.
@@ -198,6 +198,6 @@ Feature에서 묶음은 순서대로 하나씩 실행된다. 현재 묶음의 �
 
 ## 검증 근거
 
-이 문서의 규칙은 `dependencies.py`, `integration.py`, `feature.py`, `parallel.py`의 코드에서 확인했다. 대응하는 오프라인 시험은 `tests/test_dependencies.py`(충돌 방향, 대소문자, 자원 토큰, 누락·순환 의존성, 상한별 묶음, 입력 순서 무관성, 대기 사유), `tests/test_integration.py`(임시 저장소 통합, 충돌, 0건 실행, 후보 세 건의 재구성), `tests/test_feature.py`(묶음 순서, 프로젝트·계획 상한)에 있다. 이 시험들은 임시 Git 저장소에서 실행되며 모델을 호출하지 않는다.
+이 문서의 규칙은 `dependencies.py`, `integration.py`, `feature.py`, `parallel.py`의 코드에서 확인했다. 대응하는 오프라인 시험은 `tests/test_dependencies.py`(충돌 방향, 대소문자, 자원 토큰, 누락·순환 의존성, 상한별 묶음, 입력 순서 무관성, 대기 사유), `tests/test_integration.py`(임시 저장소 통합, 충돌, 0건 실행, 후보 세 건의 재구성), `tests/test_feature.py`(묶음 순서, 프로젝트·계획 상한)에 있다. `tests/test_dependencies.py`는 문서 문자열을 메모리에서 넘겨 계산하며 Git과 파일을 쓰지 않는다. 나머지 두 파일은 임시 Git 저장소에서 실행된다. 어느 시험도 모델을 호출하지 않는다.
 
 "묶음 크기를 먼저 채운다" 항목의 예시는 `dependencies._waves()`에 직접 입력해 확인한 결과다. 이 경우를 다루는 시험은 저장소에 없다.

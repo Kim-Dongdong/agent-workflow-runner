@@ -42,8 +42,9 @@ jobs:
 
       # Syntax check, per-file test processes, and the comparison of collected and executed test ids.
       # No network, model or account is used. No secret is configured for this workflow.
-      # TEMP is left as the runner sets it. On the Windows runner it contains an 8.3 short name
-      # (C:\Users\RUNNER~1\...), so the suite also covers repositories reached through such a path.
+      # TEMP is left as the runner sets it. On the Windows runner it is believed to contain an 8.3
+      # short name (C:\Users\RUNNER~1\...); the logs do not print it. If so, the suite also covers
+      # repositories reached through such a path. tests/test_short_path.py covers it either way.
       - name: Offline regression
         shell: pwsh
         run: python -B tools/ci_regression.py

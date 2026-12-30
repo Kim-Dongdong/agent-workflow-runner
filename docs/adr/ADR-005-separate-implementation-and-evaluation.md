@@ -48,4 +48,4 @@ Claude Code가 구현하고 Codex가 독립 평가한다.
 
 구현됨(`assessment.py`). 평가 입력 구성과 Codex 호출 흐름은 [독립 평가](../architecture/independent-review.md)에 있다.
 
-결정 시점(2026-12-27)까지 실제 Codex 평가는 한 번도 실행하지 않았다. 시험은 모의 평가자를 쓴 오프라인 시험이다(`tests/test_assessment.py`). 그 뒤의 실제 실행 여부는 [검증 현황](../testing/verification-status.md)을 따른다. 독립 평가의 효과는 측정하지 않았다.
+결정 시점(2026-12-27)까지 실제 Codex 평가는 한 번도 실행하지 않았다. 시험은 모의 평가자를 쓴 오프라인 시험이다(`tests/test_assessment.py`). 그 뒤의 실제 실행 여부는 [검증 현황](../testing/verification-status.md)을 따른다. 독립 평가의 효과는 측정하지 않았다. 검증 현황 7절의 평가 모듈 단독 실험은 표본이 구현 두 개인 개발자 제공 결과이며, 결함 탐지 효과를 일반화하는 근거로 쓰지 않는다.

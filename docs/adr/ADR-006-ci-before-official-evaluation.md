@@ -58,3 +58,5 @@
 Official Evaluation은 구현됨(`ci_gate.py`, `provider.py`, `assessment.py`). 흐름은 [독립 평가](../architecture/independent-review.md)에, CI 제공자 설정은 [CI 제공자 안내](../guides/ci-provider.md)에 있다. 시험은 모의 CI와 모의 평가자를 쓴 오프라인 시험이다(`tests/test_ci_gate.py`, `tests/test_provider.py`, `tests/test_assessment.py`). 실제 GitHub PR과 CI를 거친 평가는 [검증 현황](../testing/verification-status.md)을 따른다.
 
 Local Review는 미구현이다. 계획 여부는 [로드맵](../roadmap.md)을 따른다.
+
+Feature 방식의 `LOCAL_REVIEWED`([ADR-011](ADR-011-feature-plan-approval-and-auto-commit.md))는 위 표의 Local Review가 아니다. 로컬 전용 프로젝트에서 개발자가 Feature를 검토하고 최종 승인했다는 기록이며, Codex 평가와 CI 확인을 거치지 않는다.

@@ -96,8 +96,9 @@ def serve(tool_definitions, dispatch, reader=None, writer=None, audit=None):
         params = {"message": message, "requestedSchema": CONFIRM}
         if version == "2025-11-25":
             params["mode"] = "form"
-        # The request is on record before the form leaves. A request with no outcome
-        # line means the process ended while waiting, never that it was approved.
+        # The request is on record before the form leaves. A request with no outcome line
+        # only says that no response was recorded: the form may still be waiting, the process
+        # may have ended, or the line may be missing. It never means that it was approved.
         note(event="request", message_hash=hashlib.sha256(
             message.encode("utf-8", errors="backslashreplace")).hexdigest())
         began = time.monotonic()

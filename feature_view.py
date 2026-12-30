@@ -41,12 +41,14 @@ RERUN = "각 건수는 그 실행 한 번에서 센 값이다. 같은 시험이 
 
 
 def _pins():
-    """Whether this Git can read attributes from a named commit instead of the working folder (2.40 on)."""
+    """Whether this Git can read attributes from a named commit instead of the working folder.
+
+    The global option --attr-source exists from Git 2.41.0. Git 2.40 does not have it."""
     global _PINS
     if _PINS is None:
         out = subprocess.run(["git", "version"], stdin=subprocess.DEVNULL, capture_output=True).stdout
         found = re.search(rb"(\d+)\.(\d+)", out)
-        _PINS = bool(found) and (int(found[1]), int(found[2])) >= (2, 40)
+        _PINS = bool(found) and (int(found[1]), int(found[2])) >= (2, 41)
     return _PINS
 
 
@@ -242,7 +244,7 @@ class View:
             if sha and not ok:
                 gaps.append(f"{label} 커밋 {sha[:7]}의 객체가 이 저장소에 없습니다. 기록으로 남은 정보만 보여 줍니다.")
         if not _pins():
-            gaps.append("이 Git은 속성 기준을 커밋에 고정하지 못합니다(2.40 미만). 과거 diff와 바이너리 표시가 현재 작업 폴더의 "
+            gaps.append("이 Git은 속성 기준을 커밋에 고정하지 못합니다(2.41 미만). 과거 diff와 바이너리 표시가 현재 작업 폴더의 "
                         ".gitattributes에 따라 달라질 수 있습니다.")
         try:
             local = (self.root.parent / "info" / "attributes").read_text(encoding="utf-8", errors="replace")
@@ -437,9 +439,16 @@ class View:
 
     @staticmethod
     def attributes(source):
-        return dict(pinned=_pins(), source=source,
-                    basis="비교 대상 커밋에 들어 있는 .gitattributes만 적용한다. 작업 폴더의 미커밋 속성, 사용자 전역 속성, "
-                          "시스템 속성은 쓰지 않는다. 저장소의 .git/info/attributes와 diff 관련 Git 설정은 고정하지 못한다.")
+        """What decided how files were compared. source is the compared commit whether or not Git pinned to it."""
+        limits = " 저장소의 .git/info/attributes와 diff 관련 Git 설정은 고정하지 못한다."
+        if _pins():
+            return dict(pinned=True, source=source,
+                        basis="비교 대상 커밋에 들어 있는 .gitattributes만 적용한다. 작업 폴더의 미커밋 속성, 사용자 전역 속성, "
+                              "시스템 속성은 쓰지 않는다." + limits)
+        return dict(pinned=False, source=source,
+                    basis="이 Git은 속성을 커밋에 고정하지 못한다(2.41 미만). source는 비교 대상 커밋일 뿐이고, 속성은 현재 작업 폴더의 "
+                          ".gitattributes를 미커밋 변경까지 포함해 따른다. 그래서 diff와 바이너리 판정이 달라질 수 있다. "
+                          "사용자 전역 속성과 시스템 속성은 쓰지 않는다." + limits)
 
     def page(self, old, new, offset, paths, notes, changed=()):
         diff, replaced = _patch(old, new, paths, changed)
