@@ -53,6 +53,8 @@ WEIGHTS = {
     "test_local_commit.py": 6, "test_conversation.py": 3, "test_approval.py": 1,
     "test_assessment.py": 1, "test_ci_gate.py": 1, "test_dependencies.py": 1, "test_lane_files.py": 1,
     "test_launch.py": 1, "test_mcp_wire.py": 1, "test_provider.py": 1,
+    # Added later, timed on a local Windows machine.
+    "test_check_launch.py": 290, "test_check_runner.py": 1,
 }
 WEIGHT = 30  # For a file that is not listed above, such as a new one.
 
