@@ -16,6 +16,7 @@ import check_runner
 import dependencies
 import integration
 import lane_files
+import programs
 from approval import automate, form, listing, names
 from awr import clean, create, digest, encoded, git, head, read, require, scope
 from local_commit import create_commit
@@ -318,7 +319,8 @@ class Batch:
             cmd = [sys.executable, "-B", str(Path(__file__).resolve()), self.id, t]
             try:
                 process = subprocess.Popen(cmd, cwd=self.workspace / t, stdin=subprocess.DEVNULL,
-                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                           env=dict(os.environ, **programs.handover()))
             except OSError:
                 return None, False  # No process was created, so this lane's check cannot have run.
             try:
@@ -558,6 +560,7 @@ if __name__ == "__main__":
     # lock across the entire group and has checked both submissions.
     require(len(sys.argv) == 3 and re.fullmatch("[0-9a-f]{12}", sys.argv[1])
             and dependencies.TASK.fullmatch(sys.argv[2]), "병렬 검사 인자가 다릅니다.")
+    programs.adopt(os.environ)  # This folder is a task's own. The tools are the ones the parent found.
     try:
         awr.run(SimpleNamespace(op="test", task=sys.argv[2]), batch=sys.argv[1])
     except check_runner.NotStarted as stop:

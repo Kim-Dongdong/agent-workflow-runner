@@ -4,13 +4,15 @@ import json
 import re
 import subprocess
 
+import programs
+
 
 def _get(endpoint):
     try:
         result = subprocess.run(
             ["gh", "api", "--hostname", "github.com", "--method", "GET", endpoint],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            check=True, timeout=30,
+            executable=programs.start("gh"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, check=True, timeout=30,
         )
         data = json.loads(result.stdout)
     except (OSError, subprocess.SubprocessError, ValueError):

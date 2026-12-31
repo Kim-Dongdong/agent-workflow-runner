@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import check_runner
+import programs
 from approval import form
 from assessment import command, digest, encoded, evaluate, parse, reject_sensitive, validate
 from integration import executed
@@ -26,7 +27,8 @@ def require(ok, why):
 
 
 def git(*args):
-    out = subprocess.run(["git", *args], stdin=subprocess.DEVNULL, capture_output=True)
+    out = subprocess.run(["git", *args], executable=programs.git(), stdin=subprocess.DEVNULL,
+                         capture_output=True)
     require(not out.returncode, "Git 작업 실패. 저장소 루트, 기준 파일, 커밋과 이력을 확인하세요.")
     return out.stdout.decode("utf-8")
 
@@ -170,7 +172,7 @@ def registered_root(batch):
             continue
         folder = Path(line.split(" ", 1)[1])
         found = subprocess.run(["git", "-C", str(folder), "rev-parse", "--absolute-git-dir"],
-                               stdin=subprocess.DEVNULL, capture_output=True)
+                               executable=programs.git(), stdin=subprocess.DEVNULL, capture_output=True)
         if found.returncode:
             continue  # A worktree whose folder is gone.
         plan = Path(found.stdout.decode("utf-8").strip()) / "awr-claude" / "batches" / batch / "plan.json"

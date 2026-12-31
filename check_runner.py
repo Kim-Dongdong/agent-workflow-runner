@@ -60,6 +60,18 @@ def exit_code(stop):
     return OUTPUT if stop.kind == "output" else EXIT[stop.stage]
 
 
+def places(source):
+    """The folders a bare name is looked up in, in order: those of PATH in source, and on Windows first
+    the ones Windows itself looks in before PATH. The current folder is not among them."""
+    folders = source.get("PATH", os.defpath).split(os.pathsep)
+    if os.name == "nt":
+        # Windows looks beside the running program and in its system folders before PATH. Those stay.
+        system = os.environ.get("SystemRoot")
+        folders = [str(Path(sys.executable).parent),
+                   *([os.path.join(system, "System32"), system] if system else []), *folders]
+    return folders
+
+
 def resolve(argv, cwd=None, env=None, avoid=()):
     """The command with its program as an absolute path, or NotStarted("prepare").
 
@@ -89,17 +101,13 @@ def resolve(argv, cwd=None, env=None, avoid=()):
     skipped = {_same(folder) for folder in (where, Path.cwd(), *avoid)}
     other = blocked = ""
     source = os.environ if env is None else env
-    folders = source.get("PATH", os.defpath).split(os.pathsep)
-    if windows:
-        # Windows looks beside the running program and in its system folders before PATH. Those stay.
-        system = os.environ.get("SystemRoot")
-        folders = [str(Path(sys.executable).parent),
-                   *([os.path.join(system, "System32"), system] if system else []), *folders]
-    for entry in folders:
+    for entry in places(source):
         entry = entry.strip('"')
-        if not entry or not os.path.isabs(entry) or _same(entry) in skipped:
+        if not entry or not os.path.isabs(entry):
             continue
         try:
+            if _same(entry) in skipped:  # A folder that cannot be reached raises here: it is remembered too.
+                continue
             for name in names:
                 found = Path(entry, name)
                 if _runs(found):

@@ -3,10 +3,11 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+
+import programs
 
 
 def digest(text):
@@ -83,20 +84,23 @@ def validate(report, anchors, ids):
 
 
 def command():
-    exe = shutil.which("codex")
+    exe = programs.path("codex")
     if not exe or any(os.environ.get(k) for k in
                       ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL")):
         raise ValueError("Codex CLI와 ChatGPT 로그인 전용 환경을 확인하세요. API 전환은 없습니다.")
-    help_text = subprocess.run([exe, "exec", "--help"], capture_output=True,
-                               stdin=subprocess.DEVNULL, timeout=15)
-    if help_text.returncode or any(flag not in help_text.stdout for flag in
-            (b"--ephemeral", b"--skip-git-repo-check", b"--ignore-user-config", b"--web-search",
-             b"--no-read-memories", b"--no-subagents", b"--output-schema", b"--output-last-message")):
-        raise ValueError("이 Codex CLI에서 필요한 exec 옵션을 확인할 수 없습니다.")
-    login = subprocess.run([exe, "login", "status"], capture_output=True,
-                           stdin=subprocess.DEVNULL, timeout=15)
-    if login.returncode or b"logged in using chatgpt" not in (login.stderr + login.stdout).lower():
-        raise ValueError("ChatGPT 로그인을 확인할 수 없습니다. codex login status를 확인하세요.")
+    # A codex installed as a batch file starts other programs by name, and the command interpreter
+    # looks for those in the current folder first. So it is asked from an empty folder of our own.
+    with tempfile.TemporaryDirectory(prefix="awr-codex-") as tmp:
+        apart = dict(cwd=tmp, env=dict(os.environ, NoDefaultCurrentDirectoryInExePath="1"),
+                     capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
+        help_text = subprocess.run([exe, "exec", "--help"], **apart)
+        if help_text.returncode or any(flag not in help_text.stdout for flag in
+                (b"--ephemeral", b"--skip-git-repo-check", b"--ignore-user-config", b"--web-search",
+                 b"--no-read-memories", b"--no-subagents", b"--output-schema", b"--output-last-message")):
+            raise ValueError("이 Codex CLI에서 필요한 exec 옵션을 확인할 수 없습니다.")
+        login = subprocess.run([exe, "login", "status"], **apart)
+        if login.returncode or b"logged in using chatgpt" not in (login.stderr + login.stdout).lower():
+            raise ValueError("ChatGPT 로그인을 확인할 수 없습니다. codex login status를 확인하세요.")
     return exe
 
 
