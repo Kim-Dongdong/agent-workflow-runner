@@ -314,13 +314,13 @@ class Batch:
                     absent.append(f"{t}: {check_runner.describe(stop.record())}")
         require(ready, "새로 제출한 작업이 없습니다. 진행 중인 검사는 반복하지 않습니다.")
         require(not absent, "어떤 작업의 검사도 시작하지 않았습니다. " + " ".join(absent) + check_runner.RETRY)
+        handed = programs.handover(os.environ)  # Each lane's process uses this Git and does not search.
 
         def execute(t):
             cmd = [sys.executable, "-B", str(Path(__file__).resolve()), self.id, t]
             try:
                 process = subprocess.Popen(cmd, cwd=self.workspace / t, stdin=subprocess.DEVNULL,
-                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                           env=dict(os.environ, **programs.handover()))
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=handed)
             except OSError:
                 return None, False  # No process was created, so this lane's check cannot have run.
             try:
@@ -353,6 +353,9 @@ class Batch:
         if code == check_runner.OUTPUT and idle:  # The lane's own process said which preparation failed.
             why = check_runner.describe(dict(program=self.data["profile"]["test"][0], kind="output"))
             return dict(stage="prepare", started=False, reason=why + check_runner.RETRY)
+        if code == check_runner.TOOL and idle:  # The lane's own process could not use the Git handed to it.
+            return dict(stage="prepare", started=False, reason=(
+                "이 작업의 검사 프로세스가 Git을 쓸 수 없어 검사를 시작하지 않았습니다. " + programs.GIT_GONE))
         if code == check_runner.EXIT["prepare"] and idle:
             with self.lane(t) as s:
                 test = s["profile"]["test"]
@@ -560,7 +563,10 @@ if __name__ == "__main__":
     # lock across the entire group and has checked both submissions.
     require(len(sys.argv) == 3 and re.fullmatch("[0-9a-f]{12}", sys.argv[1])
             and dependencies.TASK.fullmatch(sys.argv[2]), "병렬 검사 인자가 다릅니다.")
-    programs.adopt(os.environ)  # This folder is a task's own. The tools are the ones the parent found.
+    try:  # This folder is a task's own. Git is the one the parent uses, and it is never searched for here.
+        programs.adopt(os.environ)
+    except ValueError:
+        sys.exit(check_runner.TOOL)  # Nothing was recorded. The parent reads this with the lane's record.
     try:
         awr.run(SimpleNamespace(op="test", task=sys.argv[2]), batch=sys.argv[1])
     except check_runner.NotStarted as stop:

@@ -283,5 +283,5 @@ if __name__ == "__main__":
     os.chdir(home)
     programs.avoid(home)
     for name in programs.NAMES:  # Found here, before any task's folder becomes the current one, and kept.
-        programs.path(name)
+        programs.path(name)  # One that is missing is looked for again by the request that needs it.
     serve(TOOLS, dispatch, audit=audit(home))

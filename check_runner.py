@@ -5,6 +5,7 @@ refused to create its process. Anything that happens after a process exists is n
 """
 import errno
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -12,6 +13,9 @@ from pathlib import Path
 # What the child of a lane check tells its parent. Neither is the exit code of the check itself.
 EXIT = {"prepare": 3, "spawn": 4}
 OUTPUT = 5  # Still "prepare": the file for the check's output could not be made. See exit_code().
+TOOL = 6  # Still "prepare": the lane's process could not use the Git its parent handed to it.
+ABSENT = {errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP}
+ABSENT_WINDOWS = {21, 123, 1921}  # Device not ready, a name that cannot be, a link that cannot be followed.
 RETRY = " 작업과 변경은 그대로입니다. 자동으로 다시 실행하지 않습니다. 환경을 고친 뒤 검사를 다시 요청하세요."
 
 
@@ -41,8 +45,30 @@ def describe(record):
             + ". 검사는 실행되지 않았습니다.")
 
 
+def _file(path):
+    """Whether this is a file. "It is not there" is False. "It cannot be looked at" is an OSError.
+
+    Path.is_file() is not used: from Python 3.14 it answers False to every error, and the two differ here.
+    The errors that mean "not there" are the ones it treated so before."""
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except OSError as exc:
+        if exc.errno in ABSENT or getattr(exc, "winerror", None) in ABSENT_WINDOWS:
+            return False
+        raise
+    except ValueError:  # A name no file can have.
+        return False
+
+
 def _runs(path):
-    return path.is_file() and (os.name == "nt" or os.access(path, os.X_OK))
+    return _file(path) and (os.name == "nt" or os.access(path, os.X_OK))
+
+
+def absolute(entry):
+    """Whether a folder is written out in full. On Windows that takes a drive or a share as well: a
+    path that only begins at the root means another folder on every drive, and os.path.isabs took it
+    for absolute before Python 3.13."""
+    return bool(entry) and os.path.isabs(entry) and (os.name != "nt" or bool(os.path.splitdrive(entry)[0]))
 
 
 def _same(path):
@@ -103,7 +129,7 @@ def resolve(argv, cwd=None, env=None, avoid=()):
     source = os.environ if env is None else env
     for entry in places(source):
         entry = entry.strip('"')
-        if not entry or not os.path.isabs(entry):
+        if not absolute(entry):
             continue
         try:
             if _same(entry) in skipped:  # A folder that cannot be reached raises here: it is remembered too.
@@ -114,7 +140,7 @@ def resolve(argv, cwd=None, env=None, avoid=()):
                     return [str(found), *argv[1:]]
             if windows and not other and not Path(program).suffix:
                 for ext in source.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(os.pathsep):
-                    if ext and ext.lower() != ".exe" and Path(entry, program + ext).is_file():
+                    if ext and ext.lower() != ".exe" and _file(Path(entry, program + ext)):
                         other = program + ext.lower()
                         break
         except OSError as exc:  # The search goes on, as the system's own search does. It is remembered.

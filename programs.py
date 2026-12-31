@@ -1,10 +1,13 @@
 """The programs AWR itself starts by name: git, gh and codex.
 
 Each is looked up by AWR and started by that absolute path, and a path that was found is kept for the
-rest of the process. Nothing is taken from the current folder, from the repository AWR was started in,
-from a folder inside either, or from a PATH entry that is not absolute. A file of the same name that a
-task put into the repository or into its own folder therefore cannot stand in for the tool. Left to
+rest of the process. No folder is searched that is the current folder, the repository AWR was started
+in or a folder inside either, and no PATH entry that is not a full absolute path. A file found
+elsewhere that leads into one of those folders is not taken either. A file of the same name that a
+task put into the repository or into its own folder therefore does not stand in for the tool. Left to
 itself Windows looks in the current folder before PATH, and AWR's current folder is that repository.
+
+What is kept is the path, not the file: a file that is replaced where it lies is started as before.
 """
 import os
 from pathlib import Path
@@ -15,8 +18,11 @@ NAMES = ("git", "gh", "codex")
 # Only a program that is started by its own path may be a batch file. git and gh are started with
 # executable=, and Windows starts a batch file given that way by looking its name up all over again.
 BATCH = {"codex": (".cmd", ".bat")}
+HANDED = "AWR_FOUND_GIT"
 NO_GIT = ("Git 실행 파일을 찾지 못했습니다. PATH에 절대 경로로 적힌 폴더에서 찾으며 대상 저장소 안의 파일은 "
           "쓰지 않습니다. Git을 설치하거나 PATH를 고친 뒤 세션을 다시 시작하세요.")
+GIT_GONE = ("이 세션이 찾아 둔 Git 실행 파일을 더는 쓸 수 없습니다. 옮겨졌거나 지워졌을 수 있습니다. "
+            "다른 위치에서 다시 찾지 않습니다. Git 설치를 확인한 뒤 세션을 다시 시작하세요.")
 _FOUND = {}
 _AVOID = []
 
@@ -27,21 +33,25 @@ def avoid(folder):
 
 
 def path(name):
-    """The absolute path of git, gh or codex, or None. A path that was found is kept; a miss is not,
-    so a tool installed later is found by the next request."""
-    if name not in _FOUND:
-        found = _search(name)
-        if not found:
-            return None
+    """The absolute path of git, gh or codex, or None.
+
+    A path that was found is kept; a miss is not, so a tool installed later is found by the next
+    request. A kept path whose file can no longer be started is None as well, and it is not looked for
+    anywhere else: the tool a session began with is the only one it uses."""
+    kept = _FOUND.get(name)
+    if kept:
+        return kept if _usable(kept) else None
+    found = _search(name)
+    if found:
         _FOUND[name] = found
-    return _FOUND[name]
+    return found
 
 
 def git():
     """What to pass as executable= when starting ["git", ...]. Without Git the request gets the reason."""
     found = path("git")
     if not found:
-        raise ValueError(NO_GIT)
+        raise ValueError(GIT_GONE if "git" in _FOUND else NO_GIT)
     return found
 
 
@@ -53,17 +63,33 @@ def start(name):
     return path(name) or os.devnull
 
 
-def handover():
-    """For a process AWR starts in a task's folder: what this process found, so that it does not search."""
-    return {"AWR_FOUND_" + name.upper(): _FOUND[name] for name in NAMES if name in _FOUND}
+def handover(env):
+    """The environment for a process AWR starts in a task's folder. It carries the Git this process
+    uses, and nothing of that kind that this process was itself given."""
+    passed = {key: value for key, value in env.items() if not key.upper().startswith("AWR_FOUND_")}
+    passed[HANDED] = git()
+    return passed
 
 
 def adopt(env):
-    """Take what the starting process found. Only the entry point of such a process calls this."""
-    for name in NAMES:
-        given = env.get("AWR_FOUND_" + name.upper())
-        if given and os.path.isabs(given) and check_runner._runs(Path(given)):
-            _FOUND[name] = given
+    """Take the Git the starting process uses. Only the entry point of such a process calls this.
+
+    That process never searches for Git: without a usable one handed to it, it does not go on."""
+    given = env.pop(HANDED, None)
+    if not (given and check_runner.absolute(given) and _usable(given)):
+        raise ValueError(GIT_GONE)
+    _FOUND["git"] = given
+
+
+def _runs(found):
+    return check_runner._file(found) and (os.name == "nt" or os.access(found, os.X_OK))
+
+
+def _usable(found):
+    try:
+        return _runs(Path(found))
+    except OSError:
+        return False
 
 
 def _inside(entry, folders):
@@ -75,14 +101,15 @@ def _search(name):
     closed = [check_runner._same(Path.cwd()), *_AVOID]
     for entry in check_runner.places(os.environ):
         entry = entry.strip('"')
-        if not entry or not os.path.isabs(entry):
+        if not check_runner.absolute(entry):
             continue
         try:
             if _inside(check_runner._same(entry), closed):
                 continue
             for each in names:
                 found = Path(entry, each)
-                if check_runner._runs(found):
+                # The file itself may be a link that leads into a closed folder.
+                if _runs(found) and not _inside(check_runner._same(found), closed):
                     return str(found)
         except OSError:  # A folder that cannot be reached. The search goes on, as the system's own does.
             continue

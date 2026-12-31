@@ -127,7 +127,7 @@ def isolated(exe, prompt, data, schema):
     with tempfile.TemporaryDirectory(prefix="awr-eval-") as tmp:
         Path(tmp, "schema.json").write_text(encoded(schema), encoding="utf-8")
         p = subprocess.run(args, cwd=tmp, input=(prompt + encoded(data)).encode("utf-8"),
-                           capture_output=True)
+                           capture_output=True, env=dict(os.environ, NoDefaultCurrentDirectoryInExePath="1"))
         if p.returncode:
             raise ValueError("Codex 비정상 종료. 호출 상태를 확인하세요. 자동 재시도하지 않습니다.")
         usage = None
