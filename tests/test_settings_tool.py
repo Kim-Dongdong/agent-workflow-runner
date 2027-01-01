@@ -130,6 +130,8 @@ class Changed(Tool):
         self.remote()
         for one, other in ((["ci\u00a0suite"], ["ci suite"]), (["ci\u200bsuite"], ["cisuite"]), (["ci\u3000suite"], ["ci suite"]),
                            (["ci\u2420\u2420suite"], ["ci  suite"]),
+                           (["ci\u3164"], ["ci"]), (["ci\u2800x"], ["ci x"]), (["ci\ufe0f"], ["ci"]), (["c\u0456"], ["ci"]),
+                           (["검사"], ["검사\u115f"]),
                            (["unit, lint"], ["unit", "lint"]), (["ci  suite"], ["ci suite"]), (["a, b", "c"], ["a", "b, c"])):
             with self.subTest(one=one):
                 self.forms.clear()
@@ -139,6 +141,7 @@ class Changed(Tool):
                 self.assertNotEqual(self.forms[0], self.forms[1])
         self.assertIn('"test" → "unit, lint"', self.shown(["unit, lint"]))
         self.assertIn('"test" → "unit", "lint"', self.shown(["unit", "lint"]))
+        self.assertIn('"test" → "단위 검사", "c\\u0456"', self.shown(["단위 검사", "c\u0456"]))
 
     def shown(self, checks):
         self.forms.clear()
