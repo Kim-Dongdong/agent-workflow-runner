@@ -52,7 +52,7 @@ WEIGHTS = {
     "test_workflow.py": 34, "test_parallel_wire.py": 23, "test_integration.py": 15,
     "test_local_commit.py": 6, "test_conversation.py": 3, "test_approval.py": 1,
     "test_assessment.py": 1, "test_ci_gate.py": 1, "test_dependencies.py": 1, "test_lane_files.py": 1,
-    "test_launch.py": 1, "test_mcp_wire.py": 1, "test_provider.py": 1,
+    "test_launch.py": 10, "test_mcp_wire.py": 1, "test_provider.py": 1,
     # Added later, timed on a local Windows machine.
     "test_check_launch.py": 290, "test_check_runner.py": 1, "test_programs.py": 2,
     "test_settings.py": 75,
