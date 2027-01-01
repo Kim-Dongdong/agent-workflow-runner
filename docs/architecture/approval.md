@@ -55,9 +55,9 @@
 
 ### 양식 없이 실행되는 도구
 
-다음 아홉 개는 읽기 전용이며 상태를 바꾸지 않는다.
+다음 열 개는 읽기 전용이며 상태를 바꾸지 않는다.
 
-`awr_overview`, `awr_status`, `awr_batch_plan`, `awr_batch_status`, `awr_feature_plan`, `awr_feature_list`, `awr_feature_status`, `awr_feature_summary`, `awr_feature_show`
+`awr_overview`, `awr_diagnose`, `awr_status`, `awr_batch_plan`, `awr_batch_status`, `awr_feature_plan`, `awr_feature_list`, `awr_feature_status`, `awr_feature_summary`, `awr_feature_show`
 
 다음 열 개도 양식을 보내지 않는다. `awr_brief`, `awr_lane_list`, `awr_lane_read`는 읽기만 하고 나머지는 상태를 바꾸거나 파일을 쓴다. 다만 Feature 묶음에서는 `awr_lane_*` 호출이 목록과 읽기를 포함해 모두 `automation.jsonl`에 `lane` 줄로 남는다. 기존 병렬 배정에서는 남지 않는다. 열 개 모두 앞선 승인이 만든 상태가 있어야만 동작한다.
 

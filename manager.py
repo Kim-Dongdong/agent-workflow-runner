@@ -46,7 +46,7 @@ def tool(name, description, optional=(), **fields):
 
 TOOLS = [
     tool("overview", "현재 저장소의 설정·작업 목록·후보·보류 상태만 조회. 읽기 전용."),
-    tool("diagnose", "AWR이 이 폴더에서 일하는 데 필요한 것의 점검. 읽기 전용: 기록·잠금·네트워크·검사 실행 없음. "
+    tool("diagnose", "AWR이 이 폴더에서 일하는 데 필요한 것의 점검. 읽기 전용: 기록·잠금·외부 서비스 호출·검사 실행 없음. "
          "Python, Git, 저장소 루트와 첫 커밋, 등록한 설정과 검사 실행 파일, 끝나지 않은 설정 변경, 저장소 유형에 필요한 "
          "gh·Codex, 임시 폴더 길이, 최근 오류 기록. 저장소가 아닌 폴더에서도 답한다. 검사가 시작되지 않거나 도구 오류가 "
          "났을 때, 사용자가 환경을 물을 때 쓴다."),
@@ -293,6 +293,8 @@ def route(root, op, args, ask):
 def faults(home):
     """Errors nobody expected go to the selected project's record, as approvals do."""
     def write(name, exc):
+        if name == "awr_diagnose":  # It writes nothing, and that holds when it fails too.
+            return
         folder = awr.git("-C", str(home), "rev-parse", "--absolute-git-dir").strip()
         approval.fault(Path(folder) / "awr-claude", name, exc, Path(__file__).resolve().parent)
     return write

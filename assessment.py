@@ -83,10 +83,12 @@ def validate(report, anchors, ids):
     return expected
 
 
+API_ENV = ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL")  # Any of these set, and no review is asked for.
+
+
 def command():
     exe = programs.path("codex")
-    if not exe or any(os.environ.get(k) for k in
-                      ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL")):
+    if not exe or any(os.environ.get(k) for k in API_ENV):
         raise ValueError("Codex CLI와 ChatGPT 로그인 전용 환경을 확인하세요. API 전환은 없습니다.")
     # A codex installed as a batch file starts other programs by name, and the command interpreter
     # looks for those in the current folder first. So it is asked from an empty folder of our own.
