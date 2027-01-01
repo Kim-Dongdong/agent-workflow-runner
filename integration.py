@@ -19,6 +19,37 @@ def _check(ok, reason):
         raise _Blocked(reason)
 
 
+# The disposable repository is a folder of this prefix and eight more characters in the temporary
+# folder. The longest path Git then writes in it is its pack: .git/objects/pack/pack-<hash>.pack.
+# Windows refuses a path of 260 or more, and Git's core.longpaths did not change that for the pack
+# (tried with Git 2.48.1). Neither did naming the temporary folder by a short 8.3 name or a link:
+# the folder is made under the real name (resolve() below), and Git given the short one followed it
+# to the real name itself before it checked out. So what is left is to keep the name made here
+# short, and to say the length when a step fails past the limit.
+# The pack is the longest path Git writes of its own. A file of the repository that lies deep enough
+# is longer still when it is checked out, and that is not counted here.
+PREFIX, WINDOWS_PATH = "awr-", 259
+
+
+def units(path):
+    """The length Windows counts: UTF-16 units. A character outside the basic plane is two of them."""
+    return len(str(path).encode("utf-16-le", "surrogatepass")) // 2
+
+
+def added(hash_length=40):
+    """How many characters longer than the temporary folder the longest path Git writes of its own is."""
+    return len(os.sep + PREFIX) + 8 + len(os.sep + os.path.join(".git", "objects", "pack", "pack-.pack")) + hash_length
+
+
+def _too_long(where, hash_length):
+    """What to add to a reason when the place may be why: the step failed and the path is past the limit."""
+    if os.name != "nt" or where is None or units(where) + added(hash_length) - len(os.sep + PREFIX) - 8 <= WINDOWS_PATH:
+        return ""
+    return (f" 임시 저장소의 경로가 {units(where)}자라 Windows의 경로 한도(260자)를 넘었을 수 있습니다. "
+            "임시 폴더를 더 짧은 경로로 바꾼 뒤 세션을 다시 시작하세요. 임시 폴더는 환경 변수 TMPDIR, TEMP, TMP 가운데 "
+            "먼저 있는 것입니다.")
+
+
 def _git_env():
     # Repository redirects, replacement objects, filters and user hooks must not
     # affect the temporary repository. Only the selected local commits are copied.
@@ -103,6 +134,7 @@ def integrate(base_sha: str, candidates: dict, test: list, env: dict, feature=Fa
     and only the tree that holds all of them is tested."""
     report = dict(status="BLOCKED", base_sha=None, candidates={}, merged_tree=None,
                   conflicts=[], exit_code=None, elapsed_seconds=None, reason="")
+    where, width = None, len(base_sha) if isinstance(base_sha, str) else 40
     try:
         _check(isinstance(base_sha, str) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", base_sha)
                and isinstance(candidates, dict) and len(candidates) in ((1, 2, 3) if feature else (2,))
@@ -124,8 +156,9 @@ def integrate(base_sha: str, candidates: dict, test: list, env: dict, feature=Fa
         temp_root = Path(tempfile.gettempdir()).resolve()
         _check(source != temp_root and source not in temp_root.parents,
                "임시 디렉터리가 작업 저장소 안에 있습니다.")
-        with tempfile.TemporaryDirectory(prefix="awr-integration-", dir=str(temp_root)) as tmp:
-            repo = Path(tmp)
+        where = temp_root / (PREFIX + "x" * 8)  # As long as the folder about to be made.
+        with tempfile.TemporaryDirectory(prefix=PREFIX, dir=str(temp_root)) as tmp:
+            repo = where = Path(tmp)
             (first, tip), *others = candidates.items()
             fmt = "sha1" if len(base_sha) == 40 else "sha256"
             _git(repo, "init", "-q", "--template=", f"--object-format={fmt}")
@@ -189,14 +222,14 @@ def integrate(base_sha: str, candidates: dict, test: list, env: dict, feature=Fa
             else:
                 report.update(status="PASS", reason="임시 통합 트리에서 지정한 검사가 통과했습니다.")
     except _Blocked as exc:
-        report.update(status="BLOCKED", reason=str(exc))
+        report.update(status="BLOCKED", reason=str(exc) + _too_long(where, width))
     except check_runner.NotStarted as stop:
         # The combined tree was built but its check never ran. Nothing is retried.
         report.update(status="BLOCKED", launch=stop.record(), reason=(
             "통합 검사를 시작하지 못했습니다. " + check_runner.describe(stop.record())
             + " 후보와 원래 브랜치는 그대로입니다. 환경을 고친 뒤 통합을 다시 요청하세요."))
     except (OSError, ValueError, subprocess.SubprocessError):
-        report.update(status="BLOCKED", reason="임시 저장소 생성·검사·정리 중 오류가 발생했습니다.")
+        report.update(status="BLOCKED", reason="임시 저장소 생성·검사·정리 중 오류가 발생했습니다." + _too_long(where, width))
     return report
 
 

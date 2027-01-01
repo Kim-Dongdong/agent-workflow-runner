@@ -161,6 +161,43 @@ class Diagnosed(Asked):
                 self.assertIn(f"{length}자", items["temp"]["detail"])
                 self.assertEqual("temp" in told["blocked"], state == "fail")
 
+    def at(self, temp):
+        with patch.object(tempfile, "tempdir", temp), patch.object(diagnosis.os, "name", "nt"), \
+                patch.object(diagnosis.Path, "resolve", lambda self, *a, **k: self):
+            return diagnose()[1]["temp"]
+
+    def test_added_temporary_folder_limits_are_the_ones_counted_by_hand(self):
+        """177 is the longest that works and 178 the first that fails, with object names of 40. Within
+        20 of the limit is warned of. The numbers are written out, not taken from the code they check."""
+        self.call("setup", repo="local", checks=[], test=PYTHON)
+        for length, state in ((157, "ok"), (158, "warn"), (177, "warn"), (178, "fail")):
+            with self.subTest(length=length):
+                item = self.at("C:\\" + "t" * (length - 3))
+                self.assertEqual(item["state"], state)
+                self.assertNotIn("SHA-256", item["detail"])
+        self.assertIn("177자를 넘으면 실패합니다.", self.at("C:\\" + "t" * 170)["action"])
+        wide = self.at("C:\\" + "t" * 173 + "\U0001F600")  # 177 characters that Windows counts as 178.
+        self.assertEqual(wide["state"], "fail")
+        self.assertIn("178자", wide["detail"])
+        self.assertIn("TMPDIR, TEMP, TMP 가운데 먼저 있는 것", wide["action"])
+
+    def test_added_repository_of_sha256_has_a_lower_limit(self):
+        """Its pack has a name 24 longer, so 153 is the longest that works."""
+        other = self.home.parent / "long-names"
+        other.mkdir()
+        os.chdir(other)
+        awr.git("init", "-q", "--object-format=sha256")
+        Path("a").write_text("a\n")
+        awr.git("add", "a")
+        awr.git("commit", "-qm", "first")
+        self.assertEqual(len(awr.git("rev-parse", "HEAD").strip()), 64)
+        for length, state in ((133, "ok"), (134, "warn"), (153, "warn"), (154, "fail"), (177, "fail")):
+            with self.subTest(length=length):
+                item = self.at("C:\\" + "t" * (length - 3))
+                self.assertEqual(item["state"], state)
+                self.assertIn("SHA-256 저장소", item["detail"])
+        self.assertIn("153자를 넘으면 실패합니다.", self.at("C:\\" + "t" * 150)["action"])
+
     def test_regression_temporary_folder_is_found_without_asking_tempfile_for_it(self):
         """tempfile writes a file into each place it tries, the first time it is asked. The environment
         says where it would go. diagnose() fails the test if tempfile is asked."""
