@@ -51,7 +51,7 @@ class Entry(base.Repo):
         self.deep = self.home / "src" / "deep"
         self.plain.mkdir()
         self.deep.mkdir()
-        for name in (*launch.INSIDE, launch.RULE):
+        for name in (*launch.INSIDE, *launch.ELSEWHERE, launch.RULE):
             os.environ.pop(name, None)
         self.claude, self.python = True, True
         real = programs.look
@@ -175,10 +175,38 @@ class Open(Entry):
         before = seen()
         for words in ((), ("doctor",), ("--pick",)):
             os.chdir(self.deep)
-            self.run_awr(*words)
+            code, out, err = self.run_awr(*words)
             os.chdir(self.home)
+            self.assertEqual((code, err), (0, ""), words)
+            self.assertIn(str(self.home), out.splitlines()[0])  # It got as far as the repository.
             self.assertEqual(seen(), before, words)
         self.assertEqual(self.start.call_count, 2)
+
+    def test_added_repository_named_by_the_environment_is_refused_before_anything_is_looked_at(self):
+        """Git would take the repository from these, and a relative one leads nowhere from the root."""
+        for name, value in (("GIT_DIR", "../.git"), ("GIT_WORK_TREE", str(self.plain)), ("GIT_DIR", str(self.home / ".git"))):
+            with self.subTest(name=name, value=value):
+                os.chdir(self.deep)
+                code, out, err = self.run_awr(**{name: value})
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn(f"환경 변수 {name}이(가) 설정돼 있습니다.", err)
+        self.start.assert_not_called()
+
+    def test_added_git_found_before_its_folder_was_closed_is_forgotten_and_looked_for_again(self):
+        """Where the root is not the folder closed at first, the Git kept from the first search may lie in it."""
+        real = programs.git()
+        inside = self.home / "held"
+        inside.mkdir()
+        planted = inside / Path(real).name
+        planted.write_bytes(b"")
+        planted.chmod(0o755)
+        programs._FOUND["git"] = str(planted)
+        programs.avoid(self.home)
+        programs.recheck("git")
+        self.assertNotIn("git", programs._FOUND)
+        self.assertEqual(os.path.normcase(programs.git()), os.path.normcase(real))
+        programs.recheck("git")  # One that lies outside every closed folder is kept.
+        self.assertEqual(os.path.normcase(programs._FOUND["git"]), os.path.normcase(real))
 
     def test_added_conversation_gets_the_person_s_environment_with_the_current_folder_closed_to_cmd(self):
         for had in (None, "1", "0"):
@@ -236,9 +264,10 @@ class Doctor(Entry):
         first, verdict = out.splitlines()[:2]
         self.assertEqual(first, f"AWR 환경 점검 · {self.home}")
         self.assertEqual(verdict, "판정: 저장소를 등록하면 시작할 수 있습니다.")
-        for part in ("[확인] Python: ", "[확인] Git: ", f"[확인] Claude Code CLI: {CLAUDE}", "[확인] 저장소: ",
+        for part in ("[확인] Python: ", f"[확인] Claude Code CLI: {CLAUDE}", "[확인] 저장소: ",
                      "[참고] 등록한 설정: ", "참고: " + diagnosis.ENTRY, "참고: " + diagnosis.READ_ONLY):
             self.assertIn(part, out)
+        self.assertRegex(out, r"(?m)^\[(확인|주의)\] Git: ")  # A Git older than 2.41 works and is warned of.
         self.assertNotIn(diagnosis.SESSION, out)
         self.start.assert_not_called()
         self.choose.assert_not_called()
@@ -325,6 +354,8 @@ class Script(TestCase):
         self.assertTrue((KIT / "AWR.cmd").is_file())
         text = self.SCRIPT.read_text(encoding="ascii")
         self.assertIn('python -B "%~dp0..\\launch.py" %*', text)
+        self.assertEqual(text.rstrip().splitlines()[-1], 'python -B "%~dp0..\\launch.py" %*')
+        self.assertNotIn("%errorlevel%", text.lower().replace("rem %errorlevel%", ""))
         self.assertIn('set "NoDefaultCurrentDirectoryInExePath=1"', text)
         self.assertLess(text.index("NoDefaultCurrentDirectoryInExePath=1"), text.index("python -B"))
         self.assertNotIn("--pick", text)
@@ -338,7 +369,8 @@ class Script(TestCase):
         project = Path(tmp.name).resolve()
         (project / "python.cmd").write_text("@echo PLANTED\r\n@exit /b 7\r\n")
         env = {k: v for k, v in os.environ.items()
-               if k.upper() not in (launch.RULE.upper(), *launch.INSIDE)}
+               if k.upper() not in (launch.RULE.upper(), *launch.INSIDE) and not k.upper().startswith("GIT_")}
+        env.update(PYTHONIOENCODING="utf-8", ERRORLEVEL="0")  # A variable of that name must not be what is returned.
         shell = os.environ.get("ComSpec", "cmd.exe")
         # What the folder does to a command file that takes no care: the planted file is what starts.
         bare = subprocess.run([shell, "/d", "/c", "python", "-c", "pass"], cwd=project, env=env,
@@ -346,8 +378,9 @@ class Script(TestCase):
         self.assertEqual((bare.returncode, bare.stdout.strip()), (7, b"PLANTED"))
         done = subprocess.run([shell, "/d", "/c", str(self.SCRIPT), "doctor"], cwd=project, env=env,
                               capture_output=True, stdin=subprocess.DEVNULL)
-        said = done.stdout.decode("utf-8", errors="replace") + done.stdout.decode("mbcs", errors="replace")
+        said = done.stdout.decode("utf-8", errors="replace")
         self.assertNotIn(b"PLANTED", done.stdout + done.stderr)
         self.assertIn("AWR 환경 점검", said)
+        self.assertIn("Git 저장소가 아님", said)
         self.assertEqual(done.returncode, 1, "a folder that is no repository: the doctor's own answer")
         self.assertEqual(sorted(p.name for p in project.iterdir()), ["python.cmd"])

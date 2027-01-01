@@ -32,6 +32,13 @@ def avoid(folder):
     _AVOID.append(check_runner._same(folder))
 
 
+def recheck(name):
+    """Forget a kept path that lies in a folder closed since it was found. The next lookup searches again."""
+    kept = _FOUND.get(name)
+    if kept and _inside(check_runner._same(kept), _AVOID):
+        del _FOUND[name]
+
+
 def path(name):
     """The absolute path of git, gh or codex, or None.
 
