@@ -99,7 +99,11 @@ def fault(folder, tool, exc, kit):
     frames, step = [], exc.__traceback__
     while step is not None:
         code = step.tb_frame.f_code
-        if Path(code.co_filename).resolve().parent == kit:
+        try:
+            ours = Path(code.co_filename).resolve().parent == kit
+        except (OSError, ValueError):  # Not a file at all, such as code given as text.
+            ours = False
+        if ours:
             frames.append(dict(file=Path(code.co_filename).name, line=step.tb_lineno, function=code.co_name))
         step = step.tb_next
     _append(folder, "errors.jsonl", dict(at=datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
@@ -107,7 +111,9 @@ def fault(folder, tool, exc, kit):
 
 
 def faults(folder, limit=3):
-    """How many errors the record holds and the last few, newest last. Lines that cannot be read are counted apart."""
+    """How many errors the record holds and the last few, newest last. Lines that cannot be read, or
+    that are not a record of this shape, are counted apart. A line the last error could not write is
+    not here at all: the newest row is the newest that was written."""
     try:
         lines = (folder / "audit" / "errors.jsonl").read_bytes().splitlines()
     except OSError:
@@ -116,9 +122,14 @@ def faults(folder, limit=3):
     for line in lines:
         try:
             row = json.loads(line)
-            rows.append({k: row.get(k) for k in ("at", "tool", "error", "where")})
-        except ValueError:
+        except (ValueError, RecursionError):
+            row = None
+        if not isinstance(row, dict):
             unread += 1
+            continue
+        where = row.get("where")
+        rows.append(dict({k: row.get(k) for k in ("at", "tool", "error")},
+                         where=[f for f in where if isinstance(f, dict)] if isinstance(where, list) else []))
     return dict(count=len(rows), unread=unread, last=rows[-limit:])
 
 
