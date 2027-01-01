@@ -178,12 +178,14 @@ class LongTemporaryFolder(Integration):
         return receipt
 
     def folder(self, length):
-        """A folder whose own path is exactly this long."""
-        fill = length - len(str(self.parent)) - 1
+        """A folder whose own path is exactly this long, by its real name: the one integration uses.
+        The temporary folder of this machine may itself be named by a short spelling or a link."""
+        real = Path(os.path.realpath(self.parent))
+        fill = length - len(str(real)) - 1
         self.assertGreater(fill, 0, "the test's own folder is already longer than that")
-        made = self.parent / ("t" * fill)
+        made = real / ("t" * fill)
         made.mkdir(exist_ok=True)
-        self.assertEqual(len(str(made)), length)
+        self.assertEqual((len(str(made)), str(made.resolve())), (length, str(made)))
         return made
 
     def test_regression_folder_that_failed_at_the_earlier_name_length_passes(self):
@@ -202,14 +204,16 @@ class LongTemporaryFolder(Integration):
                 if r["status"] != "PASS":
                     self.assertEqual((r["status"], r["exit_code"]), ("BLOCKED", None), r)
                     self.assertIn("Windows의 경로 한도(260자)를 넘었을 수 있습니다", r["reason"])
-                    self.assertIn("TEMP와 TMP를 더 짧은 경로로", r["reason"])
+                    self.assertIn("임시 폴더를 더 짧은 경로로 바꾼 뒤 세션을 다시 시작하세요.", r["reason"])
+                    self.assertIn("TMPDIR, TEMP, TMP 가운데 먼저 있는 것", r["reason"])
                 self.assertEqual(os.name == "nt" or r["status"] == "PASS", True, r)
 
     def test_added_failure_that_the_length_cannot_explain_says_nothing_of_it(self):
-        r = self.at(self.folder(len(str(self.parent)) + 2))
+        short = len(os.path.realpath(self.parent)) + 2  # One character more than the folder these tests are in.
+        r = self.at(self.folder(short))
         self.assertEqual(r["status"], "PASS", r)
         self.base = "d" * len(self.base)
-        r = self.at(self.folder(len(str(self.parent)) + 2))
+        r = self.at(self.folder(short))
         self.assertEqual(r["status"], "BLOCKED", r)
         self.assertNotIn("경로 한도", r["reason"])
 
@@ -222,12 +226,36 @@ class LongTemporaryFolder(Integration):
                 link(long, short)
                 self.addCleanup(os.rmdir if os.name == "nt" else os.unlink, str(short))
             with self.subTest(short=str(short)):
-                self.assertLess(len(str(short)), 100)
+                self.assertLess(len(str(short)), len(str(long)))
                 r = self.at(short)
                 if r["status"] != "PASS":
                     self.assertEqual(r["status"], "BLOCKED", r)
                     self.assertIn(f"임시 저장소의 경로가 {210 + len(os.sep + integration.PREFIX) + 8}자", r["reason"])
                 self.assertEqual(os.name == "nt" or r["status"] == "PASS", True, r)
+
+    def test_added_lengths_are_the_ones_counted_by_hand(self):
+        """The numbers here are written out, not taken from the code they check.
+        <temp>\\awr-12345678\\.git\\objects\\pack\\pack-<40 or 64>.pack, and 259 is the longest path Windows takes."""
+        self.assertEqual((integration.added(), integration.added(64), integration.WINDOWS_PATH), (82, 106, 259))
+        self.assertEqual(len(os.sep + "awr-12345678" + os.sep + os.path.join(".git", "objects", "pack", "pack-" + "0" * 40 + ".pack")), 82)
+        self.assertEqual((integration.units("abc"), integration.units("가나"), integration.units("a\U0001F600")), (3, 2, 3))
+
+        def said(temp, width=40):
+            return integration._too_long(temp + "\\awr-12345678", width)
+        with patch.object(integration.os, "name", "nt"):
+            for width, last in ((40, 177), (64, 153)):
+                with self.subTest(width=width):
+                    fits, over = "C:\\" + "t" * (last - 3), "C:\\" + "t" * (last - 2)
+                    self.assertEqual((len(fits), len(over)), (last, last + 1))
+                    self.assertEqual(said(fits, width), "")
+                    self.assertIn(f"임시 저장소의 경로가 {last + 1 + 13}자", said(over, width))
+            # As many characters as fit, and one of them is two units to Windows.
+            wide = "C:\\" + "t" * 173 + "\U0001F600"
+            self.assertEqual((len(wide), integration.units(wide)), (177, 178))
+            self.assertIn("임시 저장소의 경로가 191자", said(wide))
+            self.assertEqual(integration._too_long(None, 40), "")
+        with patch.object(integration.os, "name", "posix"):
+            self.assertEqual(said("/" + "t" * 400), "")
 
     def test_control_temporary_folder_inside_the_repository_is_refused_under_any_spelling(self):
         inside = self.repo / "tmp"
