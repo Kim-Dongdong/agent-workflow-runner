@@ -128,7 +128,9 @@ class Changed(Tool):
     def test_added_lists_of_checks_that_differ_never_make_the_same_form(self):
         """Found in review: one name with a comma in it and two names were shown as the same line."""
         self.remote()
-        for one, other in ((["unit, lint"], ["unit", "lint"]), (["ci  suite"], ["ci suite"]), (["a, b", "c"], ["a", "b, c"])):
+        for one, other in ((["ci\u00a0suite"], ["ci suite"]), (["ci\u200bsuite"], ["cisuite"]), (["ci\u3000suite"], ["ci suite"]),
+                           (["ci\u2420\u2420suite"], ["ci  suite"]),
+                           (["unit, lint"], ["unit", "lint"]), (["ci  suite"], ["ci suite"]), (["a, b", "c"], ["a", "b, c"])):
             with self.subTest(one=one):
                 self.forms.clear()
                 self.denied(False, checks=one)

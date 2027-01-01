@@ -70,16 +70,28 @@ def rules(repo, checks, test, adapter, limit):
         require(type(limit) is int and 1 <= limit <= 3, "동시 구현 상한은 1, 2, 3 중 하나입니다.")
 
 
+def _quoted(name):
+    """A name as a form can show it with nothing lost: two names that differ never read the same.
+
+    In quotes, so that one name with a comma in it is not read as two. The form joins every run of
+    white space into one space, and some characters cannot be seen at all. So any white space but a
+    plain space, and any character that does not print, is written as its number, and each space of
+    a run of spaces as a sign. The sign itself, were it in a name, is written as its number too."""
+    def shown(c):
+        if c == " " or (c.isprintable() and not c.isspace() and c != "\u2420"):
+            return c
+        return f"\\u{ord(c):04x}" if ord(c) < 0x10000 else f"\\U{ord(c):08x}"
+    text = "".join(map(shown, json.dumps(str(name), ensure_ascii=False)))
+    return re.sub(r" {2,}", lambda run: "\u2420" * len(run.group()), text)
+
+
 def _said(key, value):
     if value is None:
         return "3건 (기본값)" if key == "feature_limit" else "없음"
     if key == "test" and isinstance(value, list):
         return " ".join(map(str, value)) or "없음"
     if key == "required" and isinstance(value, list):
-        # Each name in quotes, so that one name with a comma in it is not read as two. The form joins
-        # runs of spaces into one: a run inside a name is written with a sign for each space.
-        return ", ".join(re.sub(r" {2,}", lambda run: "\u2420" * len(run.group()),
-                                json.dumps(str(name), ensure_ascii=False)) for name in value) or "없음"
+        return ", ".join(map(_quoted, value)) or "없음"
     if key == "adapter" and isinstance(value, dict):
         return f"{value.get('path')} · {str(value.get('sha256'))[:12]}"
     return f"{value}건" if key == "feature_limit" else str(value)
