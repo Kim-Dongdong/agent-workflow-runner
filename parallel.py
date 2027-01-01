@@ -17,9 +17,11 @@ import dependencies
 import integration
 import lane_files
 import programs
+import settings
 from approval import automate, form, listing, names
 from awr import clean, create, digest, encoded, git, head, read, require, scope
 from local_commit import create_commit
+from locks import exclusive  # The lock lives in its own module. This name stays for those that take it here.
 
 
 def now():
@@ -32,28 +34,16 @@ def _replace(path, content):
     os.replace(tmp, path)
 
 
-@contextlib.contextmanager
-def exclusive(root):
-    """A nonblocking OS lock prevents two local MCP sessions racing the same batch."""
-    root.mkdir(exist_ok=True, parents=True)
-    with (root / "control.lock").open("a+b") as f:
-        f.seek(0)
-        if os.name == "nt":
-            import msvcrt
-            lock = lambda: msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-            unlock = lambda: msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-            lock = lambda: fcntl.flock(f, fcntl.LOCK_NB | fcntl.LOCK_EX)
-            unlock = lambda: fcntl.flock(f, fcntl.LOCK_UN)
-        try:
-            lock()
-        except OSError:
-            raise ValueError("같은 저장소에서 다른 매니저가 처리 중입니다. 상태를 먼저 확인하세요.") from None
-        try:
-            yield
-        finally:
-            unlock()
+def assigned(batch):
+    """Asked by a lane's own check process before it records anything: is its assignment still the one in
+    progress where it was started, and are the settings there not in the middle of a change. A process
+    that outlived its parent has nobody holding the lock for it, so it looks for itself."""
+    home = awr.registered_root(batch)
+    root = Path(git("-C", home, "rev-parse", "--absolute-git-dir").strip()) / "awr-claude"
+    pointer = root / "batches" / "active.json"
+    require(pointer.is_file() and read(pointer).get("id") == batch,
+            "이 배정은 진행 중이 아닙니다. 검사를 실행하지 않습니다.")
+    settings.guard(root)
 
 
 def _contracts(tasks, revision=None, least=2):
@@ -572,6 +562,7 @@ if __name__ == "__main__":
         programs.adopt(os.environ)
     except ValueError:
         sys.exit(check_runner.TOOL)  # Nothing was recorded. The parent reads this with the lane's record.
+    assigned(sys.argv[1])
     try:
         awr.run(SimpleNamespace(op="test", task=sys.argv[2]), batch=sys.argv[1])
     except check_runner.NotStarted as stop:

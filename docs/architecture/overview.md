@@ -42,6 +42,8 @@ Skill 두 개(`skills/plan`, `skills/work`)는 초기 버전의 수동 실행 �
 | `awr.py` | 저장소 설정, 단독 작업의 상태 기계, 기준 문서 해석, 범위 검사 |
 | `dependencies.py` | 선언 기반 의존성·충돌 계산, 실행 묶음 계산 |
 | `parallel.py` | 두 기능 병렬 배정, Feature 묶음(Task 1~3건)의 배정, worktree와 작업 키 관리 |
+| `locks.py` | 저장소 단위 잠금. 대화 경로와 터미널 경로가 진입점에서 한 번 잡는다 |
+| `settings.py` | 등록한 설정의 변경 절차: 회차, 의도·완료 기록, 중단 뒤의 판별과 이어서 적용. 이 절차를 부르는 도구는 아직 없다 |
 | `lane_files.py` | 병렬 작업자의 파일 읽기·쓰기 대리와 경로·내용 제한 |
 | `feature.py` | Feature 방식: 계획, 배정, 자동 커밋, 통합, 최종 승인 |
 | `feature_view.py` | 진행 중이거나 종료된 Feature의 읽기 전용 조회 |

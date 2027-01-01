@@ -12,6 +12,10 @@
 <git-dir>/awr-claude/
 ├── project.json                  프로젝트 설정
 ├── control.lock                  저장소 단위 잠금 파일
+├── changes/                      설정 변경 기록 (변경이 한 번이라도 시작된 뒤에만 있다)
+│   ├── <회차>-<시도 ID>.json        의도 기록: 이전·새 설정, 옮길 작업과 새로 쓸 기록의 지문
+│   ├── <회차>-<시도 ID>.done.json   완료 기록
+│   └── <회차>-<시도 ID>.void.json   적용 전에 무효로 한 시도라는 기록 (의도 기록은 그대로 남는다)
 ├── <TASK-ID>/                    단독 작업 기록
 │   ├── 00001.json, 00002.json…   상태 기록 (전이마다 한 파일)
 │   └── call-<SHA>.lock           이 후보로 독립 평가를 호출했다는 표식
@@ -71,7 +75,7 @@
 - **종료는 이름 바꾸기.** 배정과 Feature의 종료는 `active.json`을 `closed.json`으로 옮기는 한 동작이다.
 - **JSON 읽기.** 중복 키가 있는 JSON은 읽기를 거절한다.
 - **감사 기록.** JSON Lines에 한 줄씩 덧붙이고 `fsync`한다. 앞 줄이 중단으로 잘려 있으면 새 줄을 별도 줄로 시작하고, 읽을 때 해석할 수 없는 줄은 건너뛴다. 감사 기록을 쓰지 못하면 해당 요청을 중단한다.
-- **저장소 단위 잠금.** 읽기 전용이 아닌 도구 호출은 `control.lock`에 대한 비대기 OS 잠금(Windows는 `msvcrt.locking`, 그 외는 `flock`)을 잡고 실행한다. 이미 잡혀 있으면 기다리지 않고 "같은 저장소에서 다른 매니저가 처리 중입니다"로 끝낸다. 잠금은 승인 양식의 응답을 기다리는 동안에도 유지된다. `awr_overview`, `awr_status`, `awr_batch_plan`, `awr_batch_status`, `awr_feature_plan`, `awr_feature_status`, `awr_feature_summary`, `awr_feature_list`, `awr_feature_show`는 잠금 없이 실행한다. `project.json`이 아직 없을 때(최초 `awr_setup`)도 잠금을 잡지 않는다.
+- **저장소 단위 잠금.** 읽기 전용이 아닌 도구 호출은 `control.lock`에 대한 비대기 OS 잠금(Windows는 `msvcrt.locking`, 그 외는 `flock`)을 잡고 실행한다. 이미 잡혀 있으면 기다리지 않고 "같은 저장소에서 다른 매니저가 처리 중입니다"로 끝낸다. 잠금은 승인 양식의 응답을 기다리는 동안에도 유지된다. `awr_overview`, `awr_status`, `awr_batch_plan`, `awr_batch_status`, `awr_feature_plan`, `awr_feature_status`, `awr_feature_summary`, `awr_feature_list`, `awr_feature_show`는 잠금 없이 실행한다. 그 밖의 도구는 `project.json`이 아직 없을 때(최초 `awr_setup` 포함)도 잠금을 잡는다. 터미널에서 `awr.py`를 직접 실행하는 경로도 상태 조회를 뺀 동작에서 같은 잠금을 잡는다. 잠금은 진입점에서 한 번만 잡고, 병렬 검사의 자식 프로세스는 부모가 쥔 잠금 안에서 실행된다([ADR-015](../adr/ADR-015-approved-settings-change.md)).
 
 AWR이 직접 계산하는 지문은 SHA-256이다. 객체의 지문은 키를 정렬한 JSON 문자열에 대해 계산한다. 예외는 Git blob ID다. Feature 계획의 기준 파일(`baseline.blobs`)과 자동 커밋 근거의 `blobs`는 `git hash-object`가 내는 값이며, 해시 알고리즘은 저장소의 객체 형식을 따른다.
 
@@ -292,7 +296,7 @@ AWR은 `git reset`, `git commit --amend`, 다른 브랜치로의 체크아웃, �
 - **중복 요청.** 같은 전이를 두 번 요청하면 둘째는 번호 파일의 배타적 생성에서 실패한다. 평가는 후보당 한 번, 커밋은 키당 한 번, 기준 검토는 초안의 지문당 한 번이다.
 - **수정 한도.** Task당 수정 허가는 3회, 누적 활동 시간은 1,200초 미만이다.
 - **같은 사용자 권한의 파일 조작은 막지 못한다.** 상태 파일은 서명이나 암호화가 없는 평문 JSON이다. `plan_hash`, 기준 문서 지문, 번호 연속성 검사는 일부만 바뀐 기록을 찾아내지만, 같은 권한으로 관련 파일을 함께 고치는 것을 막는 장치는 코드에 없다. 작업자의 편집 범위 제한도 AWR의 파일 도구를 거친 쓰기에만 적용된다. worktree에 직접 쓴 변경은 그 시점에 막지 못하고, 이후의 범위 검사와 지문 대조에서 걸러진다.
-- **설정은 한 번만 등록한다.** `project.json`은 덮어쓰지 않는다. 검사 명령이나 필수 CI를 바꾸는 도구는 없다.
+- **설정은 한 번만 등록한다.** `project.json`은 덮어쓰지 않는다. 검사 명령이나 필수 CI를 바꾸는 도구는 아직 없다. 바꾸는 절차와 그 기록(`changes/`), 설정의 회차(`revision`)는 서버 안에 들어가 있고 도구와 명령은 뒤따른다([ADR-015](../adr/ADR-015-approved-settings-change.md)). 끝나지 않은 설정 변경이 있으면 조회가 아닌 요청은 모두 거절된다.
 
 ## 검증 근거
 
