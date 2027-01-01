@@ -18,21 +18,54 @@ AWR을 설치하고 대상 저장소에서 첫 기능을 끝까지 진행하는 
 
 이 저장소를 대상 프로젝트 바깥의 폴더에 받는다. 대상 프로젝트 안에 두지 않는다. 경로에 `% & | ^ < >` 문자가 없어야 한다(Windows).
 
-별도의 설치 명령은 없다. Claude Code의 사용자 설정과 대상 저장소의 설정 파일을 수정하지 않고, 실행할 때마다 `--plugin-dir`로 현재 세션에만 플러그인을 불러온다.
+별도의 설치 명령은 없다. Claude Code의 사용자 설정과 대상 저장소의 설정 파일을 수정하지 않고, 실행할 때마다 `--plugin-dir`로 현재 세션에만 플러그인을 불러온다. AWR을 쓰지 않는 Claude Code 세션에는 AWR이 실리지 않는다.
+
+### `awr` 명령 (Windows)
+
+받은 저장소의 `cli` 폴더를 사용자 PATH에 넣으면 어느 프로젝트 폴더에서든 `awr`로 시작할 수 있다. AWR은 PATH를 바꾸지 않는다. 직접 한 번 넣는다.
+
+- Windows 설정의 "계정의 환경 변수 편집"에서 사용자 변수 `Path`에 `<plugin-root>\cli`를 추가한다.
+
+PATH를 명령으로 고쳐 쓰는 방법은 안내하지 않는다. 기존 값의 `%변수%` 참조가 풀린 채 저장되거나 항목이 중복될 수 있다.
+
+터미널을 새로 열어야 반영된다. 플러그인 루트 자체를 PATH에 넣지 않는다. 그 폴더에는 이름이 같은 `AWR.cmd`가 있어 `awr`가 폴더 선택 창을 띄운다.
+
+### 제거
+
+사용자 PATH에서 `<plugin-root>\cli`를 지우고 받은 폴더를 삭제한다. AWR이 그 밖에 설치하는 것은 없다. 대상 저장소에 남는 것은 그 저장소의 Git 관리 폴더(`git rev-parse --absolute-git-dir`가 알려 주는 곳, 보통 `.git`) 안의 `awr-claude/` 아래 기록이다([상태 관리](../architecture/state-management.md)).
 
 ## 실행
 
-Windows에서는 `AWR.cmd`를 실행하고 폴더 선택 창에서 대상 Git 저장소를 고른다.
+대상 저장소의 폴더에서 실행한다.
 
-명령줄에서는 다음과 같이 실행한다.
+```
+awr
+```
+
+- 대상은 커밋이 하나 이상 있는 기존 Git 저장소여야 한다. 하위 폴더에서 실행해도 Git 루트에서 시작한다. `awr <폴더>`로 다른 폴더를 지정할 수 있다.
+- 실행기는 대상 저장소에서 `claude --plugin-dir <plugin-root> --agent awr:manager`를 실행한다. `claude`, `git`, `python`이 PATH에 있어야 한다. 빠진 것이 있거나 저장소가 아니면 세션을 열지 않고 해당 항목과 할 일을 말한다. `git`과 `claude`는 AWR 서버가 도구를 찾는 방식으로 찾는다. 대상 저장소 안과 절대 경로가 아닌 PATH 항목은 찾지 않고, 한 폴더에 `claude.exe`와 `claude.cmd`가 함께 있으면 `.exe`를 쓰며, Windows에서는 실행기의 Python이 있는 폴더와 시스템 폴더도 PATH보다 먼저 찾는다. Claude Code를 여러 방식으로 설치해 두었다면 전과 다른 설치본이 열릴 수 있다. `awr doctor`가 찾은 경로를 보여 준다.
+- 환경 변수 `GIT_DIR`이나 `GIT_WORK_TREE`가 설정된 터미널에서는 세션을 열지 않는다. AWR은 폴더로 저장소를 찾는다.
+- `awr <폴더>`의 폴더 이름에 `&`, `^`, `%`가 있으면 `cmd.exe`가 그 문자를 해석해 다른 이름이 전달된다. 그런 폴더는 그 안으로 이동해 인자 없이 `awr`를 실행한다.
+- Claude Code나 Codex 세션, CI 안에서는 세션을 새로 열지 않는다. 별도 터미널에서 실행한다.
+- 시작하면 Claude Code가 프로젝트 신뢰와 도구 권한을 묻는다. AWR의 승인 양식과는 별개다.
+
+PATH를 바꾸지 않고 쓰려면 `AWR.cmd`를 실행하고 폴더 선택 창에서 대상을 고른다. Windows가 아닌 환경에는 `awr` 스크립트가 없다. 다음과 같이 실행한다.
 
 ```
 python -B <plugin-root>/launch.py <target-repo>
 ```
 
-- 대상은 커밋이 하나 이상 있는 기존 Git 저장소여야 한다. 하위 폴더를 지정하면 Git 루트에서 시작한다.
-- 실행기는 대상 저장소에서 `claude --plugin-dir <plugin-root> --agent awr:manager`를 실행한다. `claude`, `git`, `python`이 PATH에 있어야 한다.
-- 시작하면 Claude Code가 프로젝트 신뢰와 도구 권한을 묻는다. AWR의 승인 양식과는 별개다.
+### 환경 점검
+
+```
+awr doctor
+```
+
+세션을 열지 않고, AWR에 필요한 것(Python, Git, Claude Code CLI, 저장소, 등록한 설정, 검사 실행 파일, `gh`, Codex CLI, 임시 폴더)을 조회해 항목마다 상태와 할 일 하나를 보여 준다. 아무것도 바꾸지 않고 검사 명령을 실행하지 않으며 GitHub와 Codex를 호출하지 않는다. 실패 항목이 하나라도 있으면 종료 코드가 1이다. `awr`가 세션을 열지 않는 것은 그 가운데 Python, Git, Claude Code CLI, 저장소 항목이 실패일 때뿐이다. 세션 안에서는 매니저에게 "환경 확인해 줘"라고 하면 같은 점검을 한다. `awr doctor`는 지금 터미널의 PATH로 보고, 세션 안의 점검은 그 세션이 시작할 때의 PATH로 본다. `awr doctor <폴더>`와 `python -B <plugin-root>/launch.py doctor`도 같다.
+
+`cmd.exe`는 PATH보다 현재 폴더를 먼저 찾는다. 현재 폴더에 `awr.cmd`나 `awr.exe` 같은 파일이 있으면 그것이 대신 실행된다(PowerShell은 그렇지 않다). `awr` 스크립트가 Python을 시작할 때는 현재 폴더의 `python`을 쓰지 않도록 막아 두었다. PATH에 `.`이나 현재 폴더 자체가 들어 있으면 막지 못한다.
+
+실행기는 Windows에서 Claude Code를 환경 변수 `NoDefaultCurrentDirectoryInExePath=1`과 함께 시작한다. Claude Code가 명령 파일(`claude.cmd`)로 설치돼 있으면 그 파일이 `node`를 이름만으로 시작하는데, 대상 저장소에 같은 이름의 파일이 있으면 그것이 실행되기 때문이다. 이 변수는 세션 안의 프로세스에도 전해진다. 그 안에서 `cmd.exe`는 경로 없이 적은 명령을 현재 폴더에서 찾지 않는다. 이 보호도 PATH에 `.`이나 저장소 폴더 자체가 들어 있으면 듣지 않는다. PowerShell과 Git Bash의 동작은 달라지지 않는다.
 
 ## 최초 설정
 

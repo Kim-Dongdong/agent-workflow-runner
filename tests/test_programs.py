@@ -40,8 +40,6 @@ WINDOWS = os.name == "nt"
 VARIABLE = "NoDefaultCurrentDirectoryInExePath"
 HELP = (b"--ephemeral --skip-git-repo-check --ignore-user-config --web-search --no-read-memories "
         b"--no-subagents --output-schema --output-last-message")
-# launch.py opens Claude Code from the user's own folder. Its lookups belong to the command line entry.
-LATER = {"launch.py"}
 # Any small program of the system. Given what these tests give it, it ends with a code that is not 0.
 STARTS = Path(os.environ["SystemRoot"], "System32", "where.exe") if WINDOWS else None
 KEYS = ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL")
@@ -129,8 +127,6 @@ class Git(Base):
         path is the right one is what the tests that start a real program show."""
         bare, asked, seen = [], [], 0
         for file in sorted(ROOT.glob("*.py")):
-            if file.name in LATER:
-                continue
             for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
                 if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
                     continue

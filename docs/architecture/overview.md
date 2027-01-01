@@ -52,7 +52,7 @@ Skill 두 개(`skills/plan`, `skills/work`)는 초기 버전의 수동 실행 �
 | `integration.py` | 임시 저장소에서의 병합 시뮬레이션과 통합 검사 |
 | `ci_gate.py`, `provider.py` | GitHub Actions 검사 결과 대조, 외부 CI 어댑터 호출 |
 | `assessment.py` | Codex 평가 자료 구성, 실행, 보고서 검증 |
-| `launch.py`, `AWR.cmd` | 대상 저장소에서 Claude Code를 플러그인과 함께 시작 |
+| `launch.py`, `AWR.cmd`, `cli/awr.cmd` | 대상 저장소에서 Claude Code를 플러그인과 함께 시작. 세션 없이 환경 점검(`awr doctor`) |
 
 ### MCP 도구
 

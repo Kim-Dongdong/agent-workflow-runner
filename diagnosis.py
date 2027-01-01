@@ -8,6 +8,10 @@ project: a local one needs neither gh nor Codex.
 
 An item that cannot be looked at says so. The diagnosis itself answers: it is what a person asks
 when the other tools do not.
+
+It is asked from two places. The server is asked in a conversation, by the tool. The command line
+asks before there is a conversation (entry): there the Claude Code CLI is what opens one, so its
+absence stops everything, and the Python looked at is the one that runs the command.
 """
 import os
 import re
@@ -18,6 +22,7 @@ from pathlib import Path
 
 import approval
 import assessment
+import check_runner
 import integration
 import programs
 import provider
@@ -35,6 +40,11 @@ SESSION = ("AWR 서버는 세션을 시작할 때의 PATH와 환경 변수를 �
 READ_ONLY = ("이 진단은 조회만 했습니다. 검사 명령을 실행하지 않았고 GitHub·Codex 같은 외부 서비스를 호출하지 않았습니다. "
              "gh와 Codex의 로그인 상태는 보지 않았습니다. 등록한 실행 파일이나 PATH가 네트워크 공유를 가리키면 "
              "그 위치에 파일이 있는지는 확인합니다.")
+
+
+ENTRY = ("이 점검은 지금 터미널의 PATH와 환경 변수로 했습니다. AWR 세션은 열릴 때의 값을 이어받습니다. 도구를 새로 "
+         "설치했거나 PATH를 고쳤다면 새 터미널에서 다시 실행하세요. 위의 Python은 이 명령을 실행한 것입니다. "
+         "AWR 서버는 Claude Code가 PATH의 python으로 시작하므로 다른 것일 수 있습니다.")
 
 
 def _item(name, label, state, detail, action=None):
@@ -57,12 +67,34 @@ def _git(*args):
     return None if out.returncode else out.stdout.decode("utf-8", errors="replace").strip()
 
 
-def _python():
+def _named(name):
+    """Whether a bare name leads to a file in a folder of PATH. No folder is closed here: this is not
+    a program AWR starts, and a python of the project's own environment is a python. Only PATH is
+    walked, since the one who starts it is another program and not this one."""
+    names = [name + ext for ext in (".exe", ".cmd", ".bat")] if os.name == "nt" else [name]
+    for place in os.environ.get("PATH", "").split(os.pathsep):
+        if not place:
+            continue
+        for each in names:
+            try:
+                if check_runner._file(Path(place.strip('"'), each)):
+                    return True
+            except OSError:  # A folder that cannot be looked at. The next one is tried, as the system does.
+                continue
+    return False
+
+
+def _python(label, entry):
     version = ".".join(map(str, sys.version_info[:3]))
     if sys.version_info < (3, 8):
-        return _item("python", "AWR 서버의 Python", FAIL, f"{sys.executable} · {version}",
+        return _item("python", label, FAIL, f"{sys.executable} · {version}",
                      "Python 3.8 이상으로 AWR을 다시 여세요.")
-    return _item("python", "AWR 서버의 Python", OK, f"{sys.executable} · {version}")
+    # The server is started as "python". Whether that name leads anywhere is all that is looked at here.
+    if entry and not _named("python"):
+        return _item("python", label, FAIL, f"{sys.executable} · {version} · PATH에 python이라는 이름이 없음",
+                     "AWR 서버는 python이라는 이름으로 시작됩니다. PATH의 python이 Python 3.8 이상을 가리키게 한 뒤 "
+                     "새 터미널에서 다시 실행하세요.")
+    return _item("python", label, OK, f"{sys.executable} · {version}")
 
 
 def _git_item():
@@ -84,10 +116,14 @@ def _git_item():
     return _item("git", "Git", OK, f"{program} · {version}"), True
 
 
-def _claude():
+def _claude(entry):
     found = programs.look("claude", (".cmd", ".bat"))
     if found:
         return _item("claude", "Claude Code CLI", OK, found)
+    if entry:
+        return _item("claude", "Claude Code CLI", FAIL, "PATH에서 찾지 못함",
+                     "claude 없이는 AWR 세션을 열 수 없습니다. Claude Code를 설치하거나 PATH를 고친 뒤 새 터미널에서 "
+                     "다시 실행하세요.")
     return _item("claude", "Claude Code CLI", WARN, "서버의 PATH에서 찾지 못함",
                  "지금 세션에는 영향이 없습니다. 터미널에서 AWR을 새로 열려면 claude가 PATH에 있어야 합니다.")
 
@@ -258,8 +294,10 @@ def _errors(root):
                  "확인하세요. 같은 오류가 되풀이되면 이 위치를 알려 주세요. 인자와 오류 문구는 기록하지 않습니다.")
 
 
-def report():
-    """Every item, and what can be done here as things are. Reads only, and does not raise."""
+def report(entry=False):
+    """Every item, and what can be done here as things are. Reads only, and does not raise.
+
+    entry: asked from the command line, before a conversation is opened."""
     items = []
 
     def look(name, label, state, find, *args):
@@ -272,13 +310,14 @@ def report():
             items.append(found)
         return found
 
-    look("python", "AWR 서버의 Python", WARN, _python)
+    python = "Python" if entry else "AWR 서버의 Python"
+    look("python", python, WARN, _python, python, entry)
     try:
         git, usable = _git_item()
     except Exception as exc:
         git, usable = _unseen("git", "Git", FAIL, exc), False
     items.append(git)
-    look("claude", "Claude Code CLI", WARN, _claude)
+    look("claude", "Claude Code CLI", WARN, _claude, entry)
     try:
         repository, root = _repository(usable)
     except Exception as exc:
@@ -314,6 +353,8 @@ def report():
     temp = " 통합 검증은 임시 폴더 때문에 실패합니다." if "temp" in blocked else ""
     if {"python", "git", "repository"} & set(blocked):
         verdict = "이 폴더에서는 AWR을 쓸 수 없습니다."
+    elif "claude" in blocked:
+        verdict = "Claude Code CLI를 찾지 못해 AWR 세션을 열 수 없습니다."
     elif profile is None:
         verdict = ("등록한 설정을 읽지 못했습니다." if state.get("settings") == FAIL
                    else "저장소를 등록하면 시작할 수 있습니다.")
@@ -329,4 +370,5 @@ def report():
         verdict = "로컬 검사까지는 가능. " + " ".join(item["action"].split(". ")[0] + "." for item in outside) + temp
     else:
         verdict = "원격 작업 가능." + temp
-    return dict(ready=not blocked, verdict=verdict, blocked=blocked, items=items, notes=[SESSION, READ_ONLY])
+    return dict(ready=not blocked, verdict=verdict, blocked=blocked, items=items,
+                notes=[ENTRY if entry else SESSION, READ_ONLY])

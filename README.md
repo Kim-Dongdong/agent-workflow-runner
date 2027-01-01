@@ -106,14 +106,21 @@ flowchart TB
 ### 실행
 
 1. 이 저장소를 대상 프로젝트 **바깥**의 폴더에 둔다.
-2. Windows에서는 `AWR.cmd`를 실행하고 개발할 Git 저장소 폴더를 선택한다. 커밋이 하나 이상 있어야 한다. 하위 폴더를 고르면 Git 루트에서 시작한다.
-3. 다른 환경에서는 대상 저장소 경로를 넘겨 실행한다.
+2. Windows에서는 이 저장소의 `cli` 폴더를 사용자 PATH에 한 번 넣는다. 그 뒤로는 개발할 Git 저장소의 폴더에서 `awr`를 실행한다. 커밋이 하나 이상 있어야 한다. 하위 폴더에서 실행해도 Git 루트에서 시작한다.
+
+   ```
+   awr            현재 폴더의 저장소에서 Manager 세션을 연다
+   awr doctor     세션을 열지 않고 환경을 점검해 보여 준다
+   ```
+
+3. PATH를 바꾸지 않으려면 `AWR.cmd`를 실행하고 폴더 선택 창에서 대상을 고른다.
+4. 다른 환경에서는 대상 저장소 경로를 넘겨 실행한다.
 
    ```
    python -B <plugin-root>/launch.py <target-repo>
    ```
 
-`launch.py`는 대상 저장소에서 `claude --plugin-dir <plugin-root> --agent awr:manager`를 실행한다. 사용자 설정이나 대상 저장소의 설정 파일을 바꾸지 않고, 플러그인을 대상 저장소에 복사하지 않는다. Windows 이외의 환경에서는 시험하지 않았다.
+`launch.py`는 대상 저장소에서 `claude --plugin-dir <plugin-root> --agent awr:manager`를 실행한다. 사용자 설정이나 대상 저장소의 설정 파일을 바꾸지 않고, 플러그인을 대상 저장소에 복사하지 않는다. PATH도 AWR이 바꾸지 않는다. 제거는 PATH에서 그 한 줄을 빼고 폴더를 지우는 것이다. Windows 이외의 환경에서는 시험하지 않았다. 자세한 절차는 [시작하기](docs/guides/getting-started.md)에 있다.
 
 ### 최초 설정
 
