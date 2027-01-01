@@ -13,6 +13,7 @@ Git 이력은 2026-12-29의 기준선 커밋에서 시작한다. 그 이전의 �
 - 기여 가이드, Issue와 PR 템플릿.
 - 명령줄 진입점 `awr`(Windows, `cli/awr.cmd`). `cli` 폴더를 사용자 PATH에 직접 넣으면 프로젝트 폴더에서 `awr`로 Manager 세션을 연다. 하위 폴더에서 실행해도 Git 루트에서 열린다. AWR은 PATH를 바꾸지 않는다.
 - `awr doctor`: 세션을 열지 않고 환경 점검 결과를 터미널에 보여 준다. 조회만 한다. AWR을 쓸 수 없는 상태면 종료 코드 1.
+- 아직 등록하지 않은 저장소에서 진단(`awr_diagnose`, `awr doctor`)이 검사 명령 후보 `candidates`를 돌려준다. 저장소 루트의 표식 파일(`pyproject.toml`, `package.json`의 test 스크립트, `pom.xml`, `build.gradle`, `Cargo.toml`, `go.mod` 등)에서 찾은 명령, 근거 파일, 등록 규칙 통과 여부, 실행 파일을 찾았는지를 알려 준다. 후보를 실행하거나 등록하지 않는다. 표식은 저장소 자체의 일반 파일만 보고 링크는 따라가지 않는다. 빌드 래퍼는 Git이 추적하는 것만 제안한다. Manager는 등록을 제안할 때 이 후보를 보여 주고, 후보가 없으면 지어내지 않고 묻는다.
 
 ### Changed
 
