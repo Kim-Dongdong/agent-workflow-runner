@@ -79,15 +79,17 @@ Manager가 저장소에서 빌드 도구와 검사 명령을 찾아 제안하고
 
 | 표식 파일 | 후보 |
 |---|---|
-| `pytest.ini`, 또는 pytest 설정이 있는 `pyproject.toml`·`setup.cfg`·`tox.ini` | `python -m pytest` |
-| `pyproject.toml`·`setup.cfg`·`setup.py` 가운데 하나와 `tests` 폴더의 `test*.py` | `python -m unittest discover -s tests` |
+| `pytest.ini`, 또는 pytest 설정 섹션이 있는 `pyproject.toml`·`setup.cfg`·`tox.ini` | `python -B -m pytest` |
+| `pyproject.toml`·`setup.cfg`·`setup.py` 가운데 하나와 `tests` 폴더의 `test*.py`. 그 파일이 전부 `unittest`를 쓸 때만 | `python -B -m unittest discover -s tests` |
 | `package.json`의 `scripts.test` (npm이 처음 넣는 자리 표시 문구는 제외) | `npm test`. `yarn.lock`이 있으면 `yarn test`, `pnpm-lock.yaml`이 있으면 `pnpm test` |
-| `pom.xml` | `mvn test`. 저장소에 래퍼가 있으면 `./mvnw test` |
-| `build.gradle`, `build.gradle.kts` | `gradle test`. 저장소에 래퍼가 있으면 `./gradlew test` |
+| `pom.xml` | `mvn test`. Git이 추적하는 래퍼가 있으면 `./mvnw test` |
+| `build.gradle`, `build.gradle.kts` | `gradle test`. Git이 추적하는 래퍼가 있으면 `./gradlew test` |
 | `Cargo.toml` | `cargo test` |
 | `go.mod` | `go test ./...` |
 
-Windows에서는 명령 파일인 도구를 확장자까지 적은 이름으로 제안한다(`npm.cmd`, `mvnw.cmd`, `gradlew.bat`). 후보마다 근거 파일, 등록 규칙을 통과하는지, 실행 파일을 찾았는지가 함께 나온다. 표식 파일이 여럿이면 후보가 전부 나오고 그 가운데 고른다. 표식 파일이 없으면 후보 없이 검사 명령을 묻는다.
+Windows에서는 명령 파일인 도구를 확장자까지 적은 이름으로 제안한다(`npm.cmd`, `mvnw.cmd`, `gradlew.bat`). 후보마다 근거 파일, 등록 규칙을 통과하는지, 실행 파일을 찾았는지가 함께 나온다. 서로 다른 도구의 표식 파일이 함께 있으면 도구마다 후보가 하나씩 나오고 그 가운데 고른다. 한 도구 안에서는 하나만 나온다: Python은 pytest 설정이 있으면 pytest만, Node는 잠금 파일이 둘 다 있으면 pnpm만. 표식 파일이 없으면 후보 없이 검사 명령을 묻는다. 검사 명령을 먼저 말했다면 후보와 상관없이 그 명령으로 등록을 제안한다.
+
+표식은 저장소 자체의 일반 파일만 본다. 링크나 정션인 파일과 폴더, 1MiB를 넘는 파일, UTF-8이 아닌 파일은 표식으로 치지 않는다. `tests` 폴더에 `unittest`를 쓰지 않는 시험 파일이 하나라도 있으면 unittest 후보를 내지 않는다. 다른 실행기용 시험을 unittest는 말없이 지나친다.
 
 후보는 파일을 보고 찾은 것이다. 실행해 보지 않으며 의존성이 설치돼 있는지도 보지 않는다. 실행 파일을 찾은 후보도 실행하면 실패할 수 있다. 필수 CI 검사의 이름은 제안하지 않는다. 터미널의 `awr doctor`에서도 같은 후보를 볼 수 있다.
 
