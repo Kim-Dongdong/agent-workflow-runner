@@ -7,6 +7,7 @@ import tempfile
 import time
 
 import check_runner
+import programs
 
 
 class _Blocked(Exception):
@@ -31,7 +32,7 @@ def _git_env():
 
 
 def _git(repo, *args, allow_conflict=False):
-    result = subprocess.run(["git", *args], cwd=repo, env=_git_env(),
+    result = subprocess.run(["git", *args], executable=programs.git(), cwd=repo, env=_git_env(),
                             stdin=subprocess.DEVNULL, capture_output=True)
     _check(result.returncode == 0 or (allow_conflict and result.returncode == 1),
            f"Git {args[0]} 단계에서 통합 근거를 확인할 수 없습니다.")
@@ -66,11 +67,13 @@ def _copy_objects(source, repo, commits):
     # Stream via a temporary file so large repositories do not fill Python memory.
     with tempfile.TemporaryFile(dir=str(repo)) as pack:
         copied = subprocess.run(["git", "pack-objects", "--revs", "--stdout", "--quiet"],
+                                executable=programs.git(),
                                 input="".join(sha + "\n" for sha in commits).encode("ascii"), cwd=source,
                                 env=_git_env(), stdout=pack, stderr=subprocess.DEVNULL)
         _check(not copied.returncode, "통합 후보의 커밋 기록을 확인할 수 없습니다.")
         pack.seek(0)
-        indexed = subprocess.run(["git", "index-pack", "--stdin"], cwd=repo, env=_git_env(),
+        indexed = subprocess.run(["git", "index-pack", "--stdin"], executable=programs.git(),
+                                 cwd=repo, env=_git_env(),
                                  stdin=pack, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         _check(not indexed.returncode, "임시 저장소에서 후보 객체를 읽을 수 없습니다.")
 

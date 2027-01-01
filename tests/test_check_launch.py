@@ -694,6 +694,91 @@ class FeatureLanes(feature_tests.Base):
         self.assertEqual(again["check_exit"], {b: 0})
         self.assertEqual([cmd[4] for cmd in seen if is_child(cmd)], [b])
 
+    def test_added_lane_whose_process_cannot_use_the_handed_git_is_reported_and_left_ready(self):
+        """One lane's process ends with the code that says it had no usable Git. Nothing of that lane ran."""
+        a, b = tasks = [feature_tests.A, feature_tests.B]
+        for task in tasks:
+            feature_tests.doc(task)
+        self.call("setup", repo="local", checks=[], test=[TOOL])
+        args = self.spec(tasks)
+        args["plan_id"] = self.call("feature_plan", **args)["plan_id"]
+        self.call("feature_start", **args)
+        self.wave()
+        self.submit(a, "1")
+        self.submit(b, "2")
+        install(self.bin, "good")
+        before = self.call("batch_status")["lanes"][b]["at"]
+        handed = []
+        real = subprocess.Popen
+
+        def popen(cmd, *args, **kwargs):
+            named = [str(part) for part in cmd]
+            if is_child(named):
+                handed.append({k: v for k, v in kwargs["env"].items() if k.upper().startswith("AWR_FOUND_")})
+                if named[4] == b:  # As if the Git file went away between the parent's look and this start.
+                    kwargs["env"] = dict(kwargs["env"], AWR_FOUND_GIT=str(self.bin / "gone" / "git"))
+            return real(cmd, *args, **kwargs)
+
+        with patch.object(subprocess, "Popen", side_effect=popen):
+            checked = self.call("batch_test")
+        self.assertEqual(handed, [{"AWR_FOUND_GIT": awr.programs.git()}] * 2)
+        self.assertEqual(checked["check_exit"], {a: 0, b: check_runner.TOOL})
+        self.assertEqual(checked["lanes"][a]["phase"], "TESTED")
+        row = checked["lanes"][b]
+        self.assertEqual((row["phase"], row["at"], row["submitted"]), ("READY", before, True))
+        self.assertNotIn("launch", row)
+        note = checked["check_notes"][b]
+        self.assertEqual((note["stage"], note["started"]), ("prepare", False))
+        self.assertIn("Git", note["reason"])
+        self.assertIn("세션을 다시 시작", note["reason"])
+        self.assertEqual(list(checked["check_notes"]), [b])
+        with watching() as seen:
+            again = self.call("batch_test")
+        self.assertEqual(again["check_exit"], {b: 0})
+        self.assertEqual([cmd[4] for cmd in seen if is_child(cmd)], [b])
+
+    def test_added_git_that_is_gone_for_every_process_is_the_reason_of_the_request(self):
+        """The Git file goes away while the lanes' processes start. They end without one, and this
+        process has none either, so it cannot read the records: the request gets the reason, not a guess."""
+        a, b = tasks = [feature_tests.A, feature_tests.B]
+        for task in tasks:
+            feature_tests.doc(task)
+        self.call("setup", repo="local", checks=[], test=[TOOL])
+        args = self.spec(tasks)
+        args["plan_id"] = self.call("feature_plan", **args)["plan_id"]
+        self.call("feature_start", **args)
+        self.wave()
+        self.submit(a, "1")
+        self.submit(b, "2")
+        install(self.bin, "good")
+        before = {t: row["at"] for t, row in self.call("batch_status")["lanes"].items()}
+        kept, gone = awr.programs.git(), str(self.bin / "gone" / "git")
+        real, ended = subprocess.Popen, []
+
+        def popen(cmd, *args, **kwargs):
+            named = [str(part) for part in cmd]
+            if is_child(named):
+                awr.programs._FOUND["git"] = gone  # Gone for this process too, from here on.
+                kwargs["env"] = dict(kwargs["env"], AWR_FOUND_GIT=gone)
+                ended.append(named[4])
+            return real(cmd, *args, **kwargs)
+
+        with patch.dict(awr.programs._FOUND), patch.object(subprocess, "Popen", side_effect=popen), \
+                self.assertRaises(ValueError) as caught:
+            self.call("batch_test")
+        reason = str(caught.exception)
+        self.assertEqual(sorted(ended), sorted(tasks))
+        self.assertIn("Git", reason)
+        self.assertIn("세션을 다시 시작", reason)
+        self.assertIn("확인하지 못했습니다", reason)
+        self.assertEqual(awr.programs.git(), kept)  # Git is back. Nothing of either lane has changed.
+        rows = self.call("batch_status")["lanes"]
+        self.assertEqual({t: (rows[t]["phase"], rows[t]["at"]) for t in tasks}, {t: ("READY", before[t]) for t in tasks})
+        with watching() as seen:
+            again = self.call("batch_test")
+        self.assertEqual(again["check_exit"], {a: 0, b: 0})
+        self.assertEqual(sorted(cmd[4] for cmd in seen if is_child(cmd)), sorted(tasks))
+
     def test_regression_feature_lane_and_integration_name_the_program(self):
         a, b = tasks = [feature_tests.A, feature_tests.B]
         for task in tasks:

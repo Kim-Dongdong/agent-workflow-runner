@@ -48,7 +48,7 @@ class ReportTests(unittest.TestCase):
 
 
 class CliTests(unittest.TestCase):
-    @patch("assessment.shutil.which", return_value="codex")
+    @patch("assessment.programs.path", return_value="codex")
     @patch("assessment.subprocess.run")
     def test_api_environment_never_launches_codex(self, run, _which):
         for name in ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"):

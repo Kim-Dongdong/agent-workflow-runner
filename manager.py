@@ -10,6 +10,7 @@ import assessment
 import awr
 import feature
 import parallel
+import programs
 from mcp_wire import serve
 
 TASK = r"[A-Z][A-Z0-9]{1,15}-[0-9]{1,6}"
@@ -280,4 +281,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     home = Path(args.project).resolve(strict=True)
     os.chdir(home)
+    programs.avoid(home)
+    for name in programs.NAMES:  # Found here, before any task's folder becomes the current one, and kept.
+        programs.path(name)  # One that is missing is looked for again by the request that needs it.
     serve(TOOLS, dispatch, audit=audit(home))

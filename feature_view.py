@@ -12,6 +12,7 @@ from pathlib import Path
 
 import approval
 import awr
+import programs
 from assessment import digest, encoded, parse, reject_sensitive
 from awr import require
 
@@ -46,7 +47,8 @@ def _pins():
     The global option --attr-source exists from Git 2.41.0. Git 2.40 does not have it."""
     global _PINS
     if _PINS is None:
-        out = subprocess.run(["git", "version"], stdin=subprocess.DEVNULL, capture_output=True).stdout
+        out = subprocess.run(["git", "version"], executable=programs.git(), stdin=subprocess.DEVNULL,
+                             capture_output=True).stdout
         found = re.search(rb"(\d+)\.(\d+)", out)
         _PINS = bool(found) and (int(found[1]), int(found[2])) >= (2, 41)
     return _PINS
@@ -62,7 +64,8 @@ def _git(*args, attrs=None):
     stored diff would follow whatever the working folder, the user's or the system's attributes say today."""
     pinned = ["--attr-source=" + attrs] if attrs and _pins() else []
     out = subprocess.run(["git", "--no-optional-locks", "-c", "core.attributesFile=" + os.devnull, *pinned, *args],
-                         stdin=subprocess.DEVNULL, capture_output=True, env=dict(os.environ, GIT_ATTR_NOSYSTEM="1"))
+                         executable=programs.git(), stdin=subprocess.DEVNULL, capture_output=True,
+                         env=dict(os.environ, GIT_ATTR_NOSYSTEM="1"))
     return None if out.returncode else out.stdout
 
 

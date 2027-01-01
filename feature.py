@@ -15,6 +15,7 @@ import dependencies
 import feature_view
 import integration
 import parallel
+import programs
 from approval import form, listing, names, tail
 from assessment import reject_sensitive
 from awr import clean, create, digest, encoded, git, head, read, require
@@ -42,7 +43,8 @@ def active(root):
 
 
 def _quiet(*args):
-    return subprocess.run(["git", *args], stdin=subprocess.DEVNULL, capture_output=True)
+    return subprocess.run(["git", *args], executable=programs.git(), stdin=subprocess.DEVNULL,
+                          capture_output=True)
 
 
 def _branch():
