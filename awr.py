@@ -11,7 +11,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import check_runner
+import locks
 import programs
+import settings
 from approval import form
 from assessment import command, digest, encoded, evaluate, parse, reject_sensitive, validate
 from integration import executed
@@ -224,6 +226,13 @@ def same_head(sha):
     require(sha == head(), "검사 도중 HEAD가 변경됐습니다.")
 
 
+def records():
+    """This working copy's AWR folder. Asked only from the root of the repository."""
+    require(Path(git("rev-parse", "--show-toplevel").strip()).resolve() == Path.cwd().resolve(),
+            "대상 Git 저장소의 루트에서 실행하세요.")
+    return Path(git("rev-parse", "--absolute-git-dir").strip()) / "awr-claude"
+
+
 def run(args, ask=None, *, integration_failure=False, batch=None):
     """'ask' is a local client callback supplied by the server, never a tool argument."""
     def decision(label, message, kind, what, impact, rows, **effects):
@@ -234,12 +243,11 @@ def run(args, ask=None, *, integration_failure=False, batch=None):
                           detail=f"{label}  ·  {Path.cwd()}\n{message}", **effects)
             require(ask(prompt) is True, "확인이 취소됐습니다.")
 
-    require(Path(git("rev-parse", "--show-toplevel").strip()).resolve() == Path.cwd().resolve(),
-            "대상 Git 저장소의 루트에서 실행하세요.")
-    root = Path(git("rev-parse", "--absolute-git-dir").strip()) / "awr-claude"
+    root = records()
     config = root / "project.json"
     op = args.op
     if op != "status":
+        settings.guard(root)  # An unfinished change of the settings stops everything but a query.
         require(not (root / "batches" / "active.json").exists(),
                 "병렬 작업이 진행 중입니다. 매니저의 해당 작업 도구를 사용하세요.")
         require(not (root / "features" / "active.json").exists(),
@@ -505,7 +513,12 @@ def main():
         if name == "review":
             parser.add_argument("pr", type=int)
     try:
-        run(cli.parse_args())
+        args = cli.parse_args()
+        if args.op == "status":
+            run(args)
+        else:  # The lock the conversation path takes, so the two paths never change records at once.
+            with locks.exclusive(records()):
+                run(args)
     except (ValueError, KeyError, OSError, TypeError, EOFError, subprocess.SubprocessError, KeyboardInterrupt) as e:
         print("중단 —", str(e) or "외부 실행 상태를 먼저 확인하세요.", file=sys.stderr)
         return 1

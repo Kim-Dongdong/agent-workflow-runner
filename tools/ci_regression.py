@@ -55,6 +55,7 @@ WEIGHTS = {
     "test_launch.py": 1, "test_mcp_wire.py": 1, "test_provider.py": 1,
     # Added later, timed on a local Windows machine.
     "test_check_launch.py": 290, "test_check_runner.py": 1, "test_programs.py": 2,
+    "test_settings.py": 48,
 }
 WEIGHT = 30  # For a file that is not listed above, such as a new one.
 

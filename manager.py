@@ -11,6 +11,7 @@ import awr
 import feature
 import parallel
 import programs
+import settings
 from mcp_wire import serve
 
 TASK = r"[A-Z][A-Z0-9]{1,15}-[0-9]{1,6}"
@@ -229,10 +230,9 @@ def dispatch(name, args, ask):
         return parallel.plan(args["tasks"])
     if op in READ_ONLY:
         return route(root, op, args, ask)
-    if (root / "project.json").is_file():
-        with parallel.exclusive(root):
-            return route(root, op, args, ask)
-    return route(root, op, args, ask)
+    with parallel.exclusive(root):  # Also before the first registration: the lock does not depend on a file.
+        settings.guard(root)
+        return route(root, op, args, ask)
 
 
 def route(root, op, args, ask):
