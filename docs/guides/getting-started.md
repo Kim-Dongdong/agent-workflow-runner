@@ -66,6 +66,8 @@ awr doctor
 
 `cmd.exe`는 PATH보다 현재 폴더를 먼저 찾는다. 현재 폴더에 `awr.cmd`나 `awr.exe` 같은 파일이 있으면 그것이 대신 실행된다(PowerShell은 그렇지 않다). `awr` 스크립트가 Python을 시작할 때는 현재 폴더의 `python`을 쓰지 않도록 막아 두었다.
 
+실행기는 Windows에서 Claude Code를 환경 변수 `NoDefaultCurrentDirectoryInExePath=1`과 함께 시작한다. Claude Code가 명령 파일(`claude.cmd`)로 설치돼 있으면 그 파일이 `node`를 이름만으로 시작하는데, 대상 저장소에 같은 이름의 파일이 있으면 그것이 실행되기 때문이다. 이 변수는 세션 안의 프로세스에도 전해진다. 그 안에서 `cmd.exe`는 경로 없이 적은 명령을 현재 폴더에서 찾지 않는다. PowerShell과 Git Bash의 동작은 달라지지 않는다.
+
 ## 최초 설정
 
 저장소마다 한 번, 검사 명령과 CI 사용 여부를 등록한다.

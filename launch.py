@@ -18,10 +18,11 @@ import diagnosis
 import programs
 
 INSIDE = ("CLAUDECODE", "CODEX_THREAD_ID", "CI")  # The signs awr.human() reads.
-# cli/awr.cmd sets the first, so that cmd.exe does not take a python lying in the project folder, and
-# the second to say that it was the one to set it. Neither is passed on: the conversation gets the
-# environment the person had.
-RULE, OWN = "NoDefaultCurrentDirectoryInExePath", "AWR_CLI_EXE_RULE"
+# With this set, cmd.exe does not look in the current folder for a command named without a path.
+# Claude Code is started in the repository, and where it is installed as a command file (claude.cmd)
+# that file starts node by its bare name: a node lying in the repository would be what runs.
+# cli/awr.cmd sets the same for its own start of Python.
+RULE = "NoDefaultCurrentDirectoryInExePath"
 STOPS = ("python", "git", "claude", "repository")  # Without any of these there is no conversation to open.
 MARK = {diagnosis.OK: "확인", diagnosis.WARN: "주의", diagnosis.FAIL: "실패", diagnosis.INFO: "참고",
         diagnosis.SKIP: "해당 없음"}
@@ -89,12 +90,13 @@ def doctor(folder):
 
 
 def passed(env):
-    """The environment for the conversation: without what cli/awr.cmd added for its own start of Python."""
-    names = {key.upper(): key for key in env}  # Windows gives the names in capitals.
-    if env.get(names.get(OWN.upper())):
-        for name in (RULE, OWN):
-            env.pop(names.get(name.upper()), None)
-    return dict(env, CLAUDE_CODE_FORK_SUBAGENT="0")
+    """The environment for the conversation. On Windows the current folder is closed to cmd.exe there."""
+    env = dict(env, CLAUDE_CODE_FORK_SUBAGENT="0")
+    if os.name == "nt":
+        for name in [key for key in env if key.upper() == RULE.upper()]:  # Windows gives the names in capitals.
+            del env[name]
+        env[RULE] = "1"
+    return env
 
 
 def start(argv, folder, env):

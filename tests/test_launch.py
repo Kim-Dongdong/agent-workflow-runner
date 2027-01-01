@@ -28,6 +28,7 @@ import test_check_launch as base
 
 WINDOWS = os.name == "nt"
 KIT = Path(launch.__file__).resolve().parent
+START = launch.start  # The real one. Every test gets a stand-in for it.
 CLAUDE = os.path.join(os.sep, "tools", "claude")
 OPENED = ["--plugin-dir", str(KIT), "--agent", "awr:manager"]
 
@@ -50,7 +51,7 @@ class Entry(base.Repo):
         self.deep = self.home / "src" / "deep"
         self.plain.mkdir()
         self.deep.mkdir()
-        for name in (*launch.INSIDE, launch.RULE, launch.OWN):
+        for name in (*launch.INSIDE, launch.RULE):
             os.environ.pop(name, None)
         self.claude, self.python = True, True
         real = programs.look
@@ -179,16 +180,31 @@ class Open(Entry):
             self.assertEqual(seen(), before, words)
         self.assertEqual(self.start.call_count, 2)
 
-    def test_added_conversation_gets_the_environment_the_person_had(self):
-        rule, own = launch.RULE.upper(), launch.OWN.upper()
-        self.run_awr(**{launch.RULE: "1", launch.OWN: "1"})  # Both set by the entry script.
-        given = names(self.start.call_args.args[2])
-        self.assertNotIn(rule, given)
-        self.assertNotIn(own, given)
-        self.run_awr(**{launch.RULE: "1"})  # Set by the person. It is theirs and it stays.
-        given = names(self.start.call_args.args[2])
-        self.assertEqual(given[rule], "1")
-        self.assertNotIn(own, given)
+    def test_added_conversation_gets_the_person_s_environment_with_the_current_folder_closed_to_cmd(self):
+        for had in (None, "1", "0"):
+            with self.subTest(had=had):
+                self.run_awr(MINE="kept", **({} if had is None else {launch.RULE: had}))
+                env = self.start.call_args.args[2]
+                given = names(env)
+                self.assertEqual(given["MINE"], "kept")
+                self.assertEqual(len(given), len(env), "no name is there twice in two spellings")
+                if WINDOWS:
+                    self.assertEqual(given[launch.RULE.upper()], "1")
+                else:
+                    self.assertEqual(given.get(launch.RULE.upper()), had)
+
+    def test_regression_node_lying_in_the_repository_is_not_what_a_claude_command_file_starts(self):
+        """claude installed as a command file starts node by its bare name, and it is started in the
+        repository. Without the rule cmd.exe takes a node that lies there."""
+        if not WINDOWS:  # The current folder is searched for a bare name by cmd.exe only.
+            return
+        (self.bin / "claude.cmd").write_text("@echo off\r\nnode %*\r\n")  # What such a file comes to.
+        (self.bin / "node.cmd").write_text("@exit /b 5\r\n")  # The node on PATH.
+        (self.home / "node.cmd").write_text("@exit /b 7\r\n")  # One that lies in the repository.
+        argv = [str(self.bin / "claude.cmd"), "--agent", "awr:manager"]
+        bare = {k: v for k, v in os.environ.items() if k.upper() != launch.RULE.upper()}
+        self.assertEqual(START(argv, self.home, bare), 7, "what the folder does to a start that takes no care")
+        self.assertEqual(START(argv, self.home, launch.passed(bare)), 5)
 
     def test_added_git_asked_for_the_root_is_not_one_lying_in_the_repository(self):
         """PATH names a folder in the repository that holds a git. The search is closed to it before it is made."""
@@ -309,6 +325,8 @@ class Script(TestCase):
         self.assertTrue((KIT / "AWR.cmd").is_file())
         text = self.SCRIPT.read_text(encoding="ascii")
         self.assertIn('python -B "%~dp0..\\launch.py" %*', text)
+        self.assertIn('set "NoDefaultCurrentDirectoryInExePath=1"', text)
+        self.assertLess(text.index("NoDefaultCurrentDirectoryInExePath=1"), text.index("python -B"))
         self.assertNotIn("--pick", text)
         self.assertNotIn("pause", text)
 
@@ -320,7 +338,7 @@ class Script(TestCase):
         project = Path(tmp.name).resolve()
         (project / "python.cmd").write_text("@echo PLANTED\r\n@exit /b 7\r\n")
         env = {k: v for k, v in os.environ.items()
-               if k.upper() not in (launch.RULE.upper(), launch.OWN.upper(), *launch.INSIDE)}
+               if k.upper() not in (launch.RULE.upper(), *launch.INSIDE)}
         shell = os.environ.get("ComSpec", "cmd.exe")
         # What the folder does to a command file that takes no care: the planted file is what starts.
         bare = subprocess.run([shell, "/d", "/c", "python", "-c", "pass"], cwd=project, env=env,
