@@ -30,9 +30,10 @@ import settings
 
 OK, WARN, FAIL, INFO, SKIP = "ok", "warn", "fail", "info", "skip"
 # Integration makes a repository in the temporary folder, and Git writes a pack there. Windows refuses
-# the pack's path when it is too long. How much longer than the folder it is, integration knows.
-TEMP_LIMIT = integration.WINDOWS_PATH - integration.added()
-TEMP_CLOSE = TEMP_LIMIT - 20
+# the pack's path when it is too long. How much longer than the folder it is, integration knows, and
+# it depends on how long the repository's object names are. A folder this close to the limit is warned of.
+TEMP_CLOSE = 20
+WHICH_TEMP = "임시 폴더는 환경 변수 TMPDIR, TEMP, TMP 가운데 먼저 있는 것입니다."
 SESSION = ("AWR 서버는 세션을 시작할 때의 PATH와 환경 변수를 씁니다. 도구를 새로 설치했거나 PATH를 고쳤다면 "
            "세션을 다시 시작해야 반영됩니다. 이미 PATH에 있는 폴더에 파일을 놓은 것은 대개 바로 반영됩니다. "
            "다만 이 세션이 찾아 둔 도구가 사라진 뒤에는 다른 위치의 것을 다시 찾지 않으므로 세션을 다시 시작하세요.")
@@ -255,21 +256,27 @@ def _temp(inside):
     shown = _temporary()
     if shown is None:
         return _item("temp", "임시 폴더", WARN, "환경 변수 TMPDIR·TEMP·TMP가 가리키는 폴더를 찾지 못함",
-                     "통합 검증이 쓸 임시 폴더를 이 진단에서 알 수 없습니다. TEMP와 TMP를 확인하세요.")
+                     "통합 검증이 쓸 임시 폴더를 이 진단에서 알 수 없습니다. TMPDIR, TEMP, TMP를 확인하세요.")
     real, here = Path(shown).resolve(), Path.cwd().resolve()
-    longest = max(len(shown), len(str(real)))
+    longest = max(integration.units(shown), integration.units(real))
     detail = f"{shown} · 경로 {longest}자"
     if inside and (real == here or here in real.parents):
         return _item("temp", "임시 폴더", FAIL, detail + " · 저장소 안에 있음",
-                     "통합 검증은 저장소 밖의 임시 폴더가 필요합니다. TEMP와 TMP를 저장소 밖으로 바꾼 뒤 세션을 다시 시작하세요.")
-    if os.name != "nt" or longest <= TEMP_CLOSE:
+                     "통합 검증은 저장소 밖의 임시 폴더가 필요합니다. 임시 폴더를 저장소 밖으로 바꾼 뒤 세션을 다시 "
+                     "시작하세요. " + WHICH_TEMP)
+    # A repository of SHA-256 has longer object names, so its pack has a longer name.
+    long_names = inside and _git("rev-parse", "--show-object-format") == "sha256"
+    limit = integration.WINDOWS_PATH - integration.added(64 if long_names else 40)
+    if long_names:
+        detail += " · SHA-256 저장소"
+    if os.name != "nt" or longest <= limit - TEMP_CLOSE:
         return _item("temp", "임시 폴더", OK, detail)
-    if longest <= TEMP_LIMIT:
+    if longest <= limit:
         return _item("temp", "임시 폴더", WARN, detail,
-                     f"통합 검증은 이 폴더 아래에 저장소를 만듭니다. {TEMP_LIMIT}자를 넘으면 실패합니다. 더 짧은 경로를 권합니다. "
+                     f"통합 검증은 이 폴더 아래에 저장소를 만듭니다. {limit}자를 넘으면 실패합니다. 더 짧은 경로를 권합니다. "
                      "저장소의 파일 경로가 깊으면 그보다 짧아도 실패할 수 있습니다.")
     return _item("temp", "임시 폴더", FAIL, detail,
-                 "경로가 길어 통합 검증이 실패합니다. TEMP와 TMP를 짧은 경로로 바꾼 뒤 세션을 다시 시작하세요.")
+                 "경로가 길어 통합 검증이 실패합니다. 임시 폴더를 짧은 경로로 바꾼 뒤 세션을 다시 시작하세요. " + WHICH_TEMP)
 
 
 def _errors(root):
