@@ -47,6 +47,15 @@ def path(name):
     return found
 
 
+def look(name, batch=()):
+    """Where a program of this name is, for telling a person. The same search and the same closed
+    folders as for the tools AWR starts, and nothing is kept: what AWR starts is decided by path()."""
+    kept = _FOUND.get(name)
+    if kept:
+        return kept if _usable(kept) else None
+    return _search(name, batch)
+
+
 def git():
     """What to pass as executable= when starting ["git", ...]. Without Git the request gets the reason."""
     found = path("git")
@@ -97,8 +106,9 @@ def _inside(entry, folders):
     return any(entry == folder or entry.startswith(folder.rstrip(os.sep) + os.sep) for folder in folders)
 
 
-def _search(name):
-    names = [name + ".exe", *(name + ext for ext in BATCH.get(name, ()))] if os.name == "nt" else [name]
+def _search(name, batch=None):
+    batch = BATCH.get(name, ()) if batch is None else batch
+    names = [name + ".exe", *(name + ext for ext in batch)] if os.name == "nt" else [name]
     closed = [check_runner._same(Path.cwd()), *_AVOID]
     for entry in check_runner.places(os.environ):
         entry = entry.strip('"')

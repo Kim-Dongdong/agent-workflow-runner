@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import approval
 import assessment
 import awr
+import diagnosis
 import feature
 import parallel
 import programs
@@ -45,6 +46,10 @@ def tool(name, description, optional=(), **fields):
 
 TOOLS = [
     tool("overview", "현재 저장소의 설정·작업 목록·후보·보류 상태만 조회. 읽기 전용."),
+    tool("diagnose", "AWR이 이 폴더에서 일하는 데 필요한 것의 점검. 읽기 전용: 기록·잠금·외부 서비스 호출·검사 실행 없음. "
+         "Python, Git, 저장소 루트와 첫 커밋, 등록한 설정과 검사 실행 파일, 끝나지 않은 설정 변경, 저장소 유형에 필요한 "
+         "gh·Codex, 임시 폴더 길이, 최근 오류 기록. 저장소가 아닌 폴더에서도 답한다. 검사가 시작되지 않거나 도구 오류가 "
+         "났을 때, 사용자가 환경을 물을 때 쓴다."),
     tool("status", "지정한 한 작업의 마지막 기록과 평가 근거 조회. 실행·재개 없음.", task=ID),
     tool("setup", "저장소별 로컬 검사 명령 배열 및 필수 CI 등록 요청. GitHub는 owner/repo, CI 미사용은 local과 빈 checks. "
          "feature_limit은 Feature의 동시 구현 상한을 1이나 2로 낮출 때만 지정. 생략하면 3.",
@@ -234,8 +239,10 @@ def dispatch(name, args, ask):
                 and set(schema["required"]) <= set(args) <= set(schema["properties"])
                 and all(valid(v, schema["properties"][k]) for k, v in args.items()),
                 "도구명 또는 입력이 맞지 않습니다. 승인이나 임의 경로를 인자로 넘길 수 없습니다.")
-    root = project()
     op = name[4:]
+    if op == "diagnose":  # Before the folder is asked to be a repository: it answers where nothing else does.
+        return diagnosis.report()
+    root = project()
     if op == "overview":
         return overview(root)
     if op == "batch_plan":
@@ -283,6 +290,16 @@ def route(root, op, args, ask):
     return awr.run(SimpleNamespace(op="status", task=args["task"]), ask=ask)
 
 
+def faults(home):
+    """Errors nobody expected go to the selected project's record, as approvals do."""
+    def write(name, exc):
+        if name == "awr_diagnose":  # It writes nothing, and that holds when it fails too.
+            return
+        folder = awr.git("-C", str(home), "rev-parse", "--absolute-git-dir").strip()
+        approval.fault(Path(folder) / "awr-claude", name, exc, Path(__file__).resolve().parent)
+    return write
+
+
 def audit(home):
     """Approval records always go to the selected project, also while a lane has changed cwd."""
     def write(name, args, event):
@@ -300,4 +317,4 @@ if __name__ == "__main__":
     programs.avoid(home)
     for name in programs.NAMES:  # Found here, before any task's folder becomes the current one, and kept.
         programs.path(name)  # One that is missing is looked for again by the request that needs it.
-    serve(TOOLS, dispatch, audit=audit(home))
+    serve(TOOLS, dispatch, audit=audit(home), fault=faults(home))

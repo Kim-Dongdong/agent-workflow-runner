@@ -46,7 +46,8 @@
 │       └── closed.json           종료 표식 (active.json을 옮긴 것)
 └── audit/
     ├── approvals.jsonl           승인 양식의 요청과 응답
-    └── automation.jsonl          승인한 계획 아래 양식 없이 실행한 일
+    ├── automation.jsonl          승인한 계획 아래 양식 없이 실행한 일
+    └── errors.jsonl              예상하지 못한 오류가 난 위치
 ```
 
 병렬 배정과 Feature의 묶음은 Task마다 Git worktree를 만든다. worktree는 자신의 Git 관리 디렉터리(`<git-dir>/worktrees/<이름>/`)를 가지므로, 그 아래 `awr-claude/`에 해당 Task의 `project.json`과 `<TASK-ID>/0000N.json`이 따로 생긴다. 이 `project.json`에는 원래 설정에 검사용 환경 변수(`test_env`)가 더해져 있고, AWR은 이 필드가 있는 폴더를 작업 사본으로 판단해 그 폴더에서 직접 시작하는 요청을 거절한다.
@@ -65,6 +66,8 @@
 | `audit/approvals.jsonl` | 승인 양식을 띄울 때와 응답을 받을 때 | 요청 행(도구, 대상, 양식 본문의 해시, 작업 폴더)과 응답 행(승인 여부, 응답 시간) |
 | `audit/automation.jsonl` | 자동 커밋, 묶음 통합, Feature 작업자의 파일 도구 호출 | `auto_commit`, `auto_commit_rejected`, `integrate`, `lane` 이벤트. 대부분 식별자·해시·파일 이름이다. 자동 커밋 줄은 Git에 저장된 커밋 메시지(`message`), 요청한 메시지(`requested_message`), 커밋 규칙 판정(`rule_ok`)도 담는다 |
 
+`audit/errors.jsonl`은 도구가 예상하지 못한 예외로 끝났을 때 한 줄씩 늘어난다. 도구 이름, 시각, 프로세스 번호, 예외 종류, AWR 코드의 파일 이름·줄·함수만 적는다. 인자, 예외 문구, 소스 줄은 적지 않는다(사용자가 입력한 값이나 파일 내용이 들어갈 수 있기 때문이다). 이 파일을 쓰지 못해도 요청의 응답은 같다. 사유가 있는 거절은 오류가 아니므로 적지 않는다. `awr_diagnose` 자신의 오류도 적지 않는다(읽기 전용이다). `awr_diagnose`가 건수와 기록에 남은 마지막 위치를 보여 준다. 쓰지 못한 오류는 남지 않으므로 그 위치가 방금 난 오류의 것이라는 보장은 없다.
+
 `automation.jsonl`의 행은 승인이 아니다. 사람이 양식에 답한 일이 아니므로 `approvals.jsonl`에 섞지 않는다.
 
 ## 쓰기 방식
@@ -74,8 +77,8 @@
 - **교체 파일.** `<TASK-ID>.lease`, `integration.json`, `summary.json`은 임시 파일을 만든 뒤 `os.replace`로 바꾼다. 통합 결과의 원본은 교체되지 않는 `integration-<시도>.json`에 따로 남는다.
 - **종료는 이름 바꾸기.** 배정과 Feature의 종료는 `active.json`을 `closed.json`으로 옮기는 한 동작이다.
 - **JSON 읽기.** 중복 키가 있는 JSON은 읽기를 거절한다.
-- **감사 기록.** JSON Lines에 한 줄씩 덧붙이고 `fsync`한다. 앞 줄이 중단으로 잘려 있으면 새 줄을 별도 줄로 시작하고, 읽을 때 해석할 수 없는 줄은 건너뛴다. 감사 기록을 쓰지 못하면 해당 요청을 중단한다.
-- **저장소 단위 잠금.** 읽기 전용이 아닌 도구 호출은 `control.lock`에 대한 비대기 OS 잠금(Windows는 `msvcrt.locking`, 그 외는 `flock`)을 잡고 실행한다. 이미 잡혀 있으면 기다리지 않고 "같은 저장소에서 다른 매니저가 처리 중입니다"로 끝낸다. 잠금은 승인 양식의 응답을 기다리는 동안에도 유지된다. `awr_overview`, `awr_status`, `awr_batch_plan`, `awr_batch_status`, `awr_feature_plan`, `awr_feature_status`, `awr_feature_summary`, `awr_feature_list`, `awr_feature_show`는 잠금 없이 실행한다. 그 밖의 도구는 `project.json`이 아직 없을 때(최초 `awr_setup` 포함)도 잠금을 잡는다. 터미널에서 `awr.py`를 직접 실행하는 경로도 상태 조회를 뺀 동작에서 같은 잠금을 잡는다. 잠금은 진입점에서 한 번만 잡고, 병렬 검사의 자식 프로세스는 부모가 쥔 잠금 안에서 실행된다([ADR-015](../adr/ADR-015-approved-settings-change.md)).
+- **감사 기록.** JSON Lines에 한 줄씩 덧붙이고 `fsync`한다. 앞 줄이 중단으로 잘려 있으면 새 줄을 별도 줄로 시작하고, 읽을 때 해석할 수 없는 줄은 건너뛴다. 승인과 자동 실행의 감사 기록을 쓰지 못하면 해당 요청을 중단한다. 오류 기록(`errors.jsonl`)은 예외다. 쓰지 못해도 응답이 같다.
+- **저장소 단위 잠금.** 읽기 전용이 아닌 도구 호출은 `control.lock`에 대한 비대기 OS 잠금(Windows는 `msvcrt.locking`, 그 외는 `flock`)을 잡고 실행한다. 이미 잡혀 있으면 기다리지 않고 "같은 저장소에서 다른 매니저가 처리 중입니다"로 끝낸다. 잠금은 승인 양식의 응답을 기다리는 동안에도 유지된다. `awr_overview`, `awr_diagnose`, `awr_status`, `awr_batch_plan`, `awr_batch_status`, `awr_feature_plan`, `awr_feature_status`, `awr_feature_summary`, `awr_feature_list`, `awr_feature_show`는 잠금 없이 실행한다. 그 밖의 도구는 `project.json`이 아직 없을 때(최초 `awr_setup` 포함)도 잠금을 잡는다. 터미널에서 `awr.py`를 직접 실행하는 경로도 상태 조회를 뺀 동작에서 같은 잠금을 잡는다. 잠금은 진입점에서 한 번만 잡고, 병렬 검사의 자식 프로세스는 부모가 쥔 잠금 안에서 실행된다([ADR-015](../adr/ADR-015-approved-settings-change.md)).
 
 AWR이 직접 계산하는 지문은 SHA-256이다. 객체의 지문은 키를 정렬한 JSON 문자열에 대해 계산한다. 예외는 Git blob ID다. Feature 계획의 기준 파일(`baseline.blobs`)과 자동 커밋 근거의 `blobs`는 `git hash-object`가 내는 값이며, 해시 알고리즘은 저장소의 객체 형식을 따른다.
 

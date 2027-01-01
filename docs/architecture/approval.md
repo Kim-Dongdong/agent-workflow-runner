@@ -8,7 +8,7 @@
 
 승인은 MCP 서버가 클라이언트(Claude Code)에 보내는 확인 양식에 대한 응답으로만 성립한다. 도구 인자, 채팅 문장, Agent의 판단은 승인을 대신하지 못한다. 이 원칙은 세 곳에서 강제된다.
 
-- 38개 도구의 입력 스키마는 모두 `additionalProperties: false`이고 승인을 뜻하는 속성이 없다. `manager.dispatch`는 스키마에 없는 인자가 하나라도 있으면 "승인이나 임의 경로를 인자로 넘길 수 없습니다"라며 거절한다. `tests/test_workflow.py`는 `approved: true`를 덧붙인 `awr_fix` 호출이 거절되는 것을 확인한다.
+- 39개 도구의 입력 스키마는 모두 `additionalProperties: false`이고 승인을 뜻하는 속성이 없다. `manager.dispatch`는 스키마에 없는 인자가 하나라도 있으면 "승인이나 임의 경로를 인자로 넘길 수 없습니다"라며 거절한다. `tests/test_workflow.py`는 `approved: true`를 덧붙인 `awr_fix` 호출이 거절되는 것을 확인한다.
 - 승인 여부를 돌려주는 `ask` 함수는 전송 계층(`mcp_wire.serve`)이 만들어 `dispatch(name, arguments, ask)`의 셋째 인자로 넘긴다. 도구 인자에서 만들어지는 값이 아니다.
 - 각 작업 모듈은 `ask(...)`가 정확히 `True`를 돌려준 경우에만 다음 줄로 넘어간다(`require(ask(prompt) is True, ...)`).
 
@@ -55,9 +55,9 @@
 
 ### 양식 없이 실행되는 도구
 
-다음 아홉 개는 읽기 전용이며 상태를 바꾸지 않는다.
+다음 열 개는 읽기 전용이며 상태를 바꾸지 않는다.
 
-`awr_overview`, `awr_status`, `awr_batch_plan`, `awr_batch_status`, `awr_feature_plan`, `awr_feature_list`, `awr_feature_status`, `awr_feature_summary`, `awr_feature_show`
+`awr_overview`, `awr_diagnose`, `awr_status`, `awr_batch_plan`, `awr_batch_status`, `awr_feature_plan`, `awr_feature_list`, `awr_feature_status`, `awr_feature_summary`, `awr_feature_show`
 
 다음 열 개도 양식을 보내지 않는다. `awr_brief`, `awr_lane_list`, `awr_lane_read`는 읽기만 하고 나머지는 상태를 바꾸거나 파일을 쓴다. 다만 Feature 묶음에서는 `awr_lane_*` 호출이 목록과 읽기를 포함해 모두 `automation.jsonl`에 `lane` 줄로 남는다. 기존 병렬 배정에서는 남지 않는다. 열 개 모두 앞선 승인이 만든 상태가 있어야만 동작한다.
 

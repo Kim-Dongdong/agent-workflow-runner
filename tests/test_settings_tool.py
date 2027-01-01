@@ -162,7 +162,7 @@ class Changed(Tool):
 
     def test_added_tool_is_listed_and_is_not_a_query(self):
         names = [tool["name"] for tool in manager.TOOLS]
-        self.assertEqual(len(names), 38)
+        self.assertEqual(len(names), 39)
         self.assertIn("awr_settings", names)
         self.assertNotIn("settings", manager.READ_ONLY)
         self.assertEqual(manager.SCHEMAS["awr_settings"]["required"], [])
