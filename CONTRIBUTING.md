@@ -50,6 +50,8 @@ claude plugin validate --strict .
 
 [Conventional Commits](https://www.conventionalcommits.org/)를 따른다.
 
+제목과 본문은 한국어로 쓴다. `type`과 `scope`만 영어로 둔다. 2027-01-02 이전의 커밋은 영어이며 이력을 고치지 않는다.
+
 ```
 <type>(<scope>): <subject>
 
