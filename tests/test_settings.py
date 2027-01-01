@@ -253,6 +253,62 @@ class Refused(Base):
         self.assertEqual(settings.LIMIT, 99999)
         self.assertEqual(len(f"{settings.LIMIT:05d}"), 5)
 
+    def test_added_plan_that_only_compares_equal_to_the_present_one_is_not_stored(self):
+        self.register([TOOL])
+        self.call("start", task=SOLO)
+        kept = self.files()
+        for spoil in (lambda plan: plan["after"].update(revision=True),
+                      lambda plan: plan["tasks"][0].update(last=True),
+                      lambda plan: plan.pop("others")):
+            with self.subTest():
+                plan = self.plan(test=PYTHON)
+                spoil(plan)
+                with self.assertRaises(ValueError) as caught:
+                    settings.begin(self.root, plan, channel="test")
+                self.assertIn("바뀌었습니다", str(caught.exception))
+                self.assertEqual(self.files(), kept)
+        self.change(test=PYTHON)
+        self.call("start", task=A)  # A waiting task whose settings carry True where the revision 1 belongs.
+        record = self.records(A)[-1]
+        self.assertEqual(record["profile"][settings.KEY], 1)
+        (self.root / A / "00001.json").write_text(
+            json.dumps(dict(record, profile=dict(record["profile"], revision=True))), encoding="utf-8")
+        with self.assertRaises(ValueError) as caught:
+            self.plan(test=[TOOL])
+        self.assertIn(A, str(caught.exception))
+        self.assertIn("현재 설정과 다릅니다", str(caught.exception))
+
+    def test_added_task_whose_next_record_number_the_names_cannot_hold_refuses_a_change(self):
+        self.register([TOOL])
+        self.call("start", task=SOLO)
+        self.change(test=PYTHON)
+        kept = self.files()
+        with patch.object(settings, "LIMIT", 2), self.assertRaises(ValueError) as caught:
+            self.plan(test=[TOOL])
+        self.assertIn(SOLO, str(caught.exception))
+        self.assertIn("한도", str(caught.exception))
+        self.assertEqual(self.files(), kept)
+
+    def test_added_attempt_id_that_was_used_before_is_not_given_again(self):
+        self.register([TOOL])
+        real, given = settings.secrets.token_hex, iter(["a" * 12, "a" * 12, "a" * 12, "b" * 12])
+        with patch.object(settings.secrets, "token_hex", side_effect=lambda n=None: next(given) if n == 6 else real(n)):
+            self.assertEqual(self.change(test=PYTHON)["attempt"], "a" * 12)
+            self.assertEqual(self.change(test=[TOOL])["attempt"], "b" * 12)
+        self.assertIsNone(settings.pending(self.root))
+
+    def test_added_completed_changes_that_do_not_follow_from_one_another(self):
+        self.register([TOOL])
+        self.change(test=PYTHON)
+        second = self.change(test=[TOOL])
+        path = self.root / settings.FOLDER / f"00002-{second['attempt']}.json"
+        intent = json.loads(path.read_text(encoding="utf-8"))
+        before = dict(intent["before"], test=["other"])  # Sound in itself. Not what the first change left.
+        path.write_text(settings.encoded(dict(intent, before=before, before_hash=settings._mark(before))) + "\n",
+                        encoding="utf-8")
+        self.unclear(lambda: settings.pending(self.root), path.with_suffix(".done.json").name.replace(".json.done", ".done"))
+        self.assertTrue(self.refused("start", task=SOLO).startswith(settings.UNCLEAR))
+
     def test_added_revision_in_the_settings_without_the_records_of_its_changes(self):
         self.register(PYTHON)
         (self.root / "project.json").write_text(json.dumps(dict(self.profile(), revision=2)), encoding="utf-8")
@@ -329,6 +385,20 @@ class Stopped(Base):
             settings.resume(self.root, first)
         self.ends(told)
 
+    def test_added_settings_file_that_another_program_holds_for_a_moment_is_replaced(self):
+        real, calls = os.replace, []
+
+        def replace(source, target):
+            calls.append(target)
+            if len(calls) < 3:
+                raise PermissionError(13, "in use")
+            return real(source, target)
+
+        with patch.object(os, "replace", side_effect=replace), patch.object(settings.time, "sleep"):
+            told = self.change(test=PYTHON)
+        self.assertEqual(len(calls), 3)
+        self.ends(told)
+
     def test_added_stop_while_a_change_is_set_aside_leaves_it_unfinished(self):
         intent = self.stopped(test=PYTHON)
         with patch.object(os, "fsync", side_effect=OSError(5, "input/output error")), self.assertRaises(OSError):
@@ -339,6 +409,34 @@ class Stopped(Base):
         settings.void(self.root, intent["attempt"])
         self.assertIsNone(settings.pending(self.root))
         self.assertEqual(self.call("start", task=B)["phase"], "READY")
+
+    def test_added_record_that_a_change_was_set_aside_must_agree_with_its_intent(self):
+        intent = self.stopped(test=PYTHON)
+        path = self.root / settings.FOLDER / f"00001-{intent['attempt']}.void.json"
+        right = dict(attempt=intent["attempt"], revision=1, before_hash=intent["before_hash"], at="now")
+        for other in (dict(revision=2), dict(revision=True), dict(before_hash="0" * 64)):
+            with self.subTest(other=other):
+                settings.publish(path, dict(right, **other))
+                self.unclear(lambda: settings.pending(self.root), path.name)
+                self.assertTrue(self.refused("start", task=B).startswith(settings.UNCLEAR))
+                path.unlink()
+        settings.void(self.root, intent["attempt"])
+        self.assertIsNone(settings.pending(self.root))
+        # Set aside, and the settings are no longer the ones that attempt started from.
+        (self.root / "project.json").write_text(json.dumps(dict(self.old, test=["other"])), encoding="utf-8")
+        self.unclear(lambda: settings.pending(self.root), f"00001-{intent['attempt']}.json")
+        self.assertTrue(self.refused("start", task=B).startswith(settings.UNCLEAR))
+
+    def test_regression_record_cut_after_a_completed_change_does_not_stop_other_tasks(self):
+        """The task's own later records, a cut one included, are not the change's to judge."""
+        told = self.change(test=PYTHON)
+        (self.root / SOLO / "00003.json").write_bytes(b"")  # What a stop while the next record is written leaves.
+        self.assertIsNone(settings.pending(self.root))
+        self.assertEqual(self.call("start", task=B)["phase"], "READY")
+        self.assertEqual(self.terminal("status", A)[0], 0)
+        self.assertEqual(settings.resume(self.root, told["attempt"])["stage"], "done")
+        (self.root / SOLO / "00002.json").write_bytes(b"")  # The record the change itself left is another matter.
+        self.unclear(lambda: settings.pending(self.root), f"00001-{told['attempt']}.done.json")
 
     def test_added_stop_after_the_settings_file_goes_on_with_the_tasks(self):
         intent = self.stopped(1, test=PYTHON)
@@ -430,6 +528,35 @@ class Conflict(Base):
                       tasks=[row["task"] for row in self.intent["tasks"]])
         record.update(other)
         settings.publish(self.root / settings.FOLDER / f"00001-{self.attempt}.done.json", record)
+
+    def rewrite(self, **other):
+        """Put other values into the intent on disk, as a damaged record would have them."""
+        path = self.root / settings.FOLDER / f"00001-{self.attempt}.json"
+        path.write_text(settings.encoded(dict(self.intent, **other)) + "\n", encoding="utf-8")
+
+    def test_added_intent_that_no_longer_yields_the_promised_records_adds_none(self):
+        """Found before the first task record is written, not after."""
+        rows = self.intent["tasks"]
+        for other in (dict(at="2000-01-01T00:00:00+00:00"),
+                      dict(tasks=[rows[0], dict(rows[1], next_hash="0" * 64)])):
+            with self.subTest(other=sorted(other)):
+                self.rewrite(**other)
+                self.stuck(rows[1]["task"])
+                self.assertEqual([len(self.records(t)) for t in (SOLO, A)], [1, 1])
+        self.rewrite()
+        self.assertEqual(settings.resume(self.root, self.attempt)["stage"], "done")
+
+    def test_added_settings_with_a_revision_and_no_record_of_the_change_stop_every_request(self):
+        (self.root / settings.FOLDER / f"00001-{self.attempt}.json").unlink()
+        self.assertEqual(self.profile()[settings.KEY], 1)
+        self.blocked("회차")
+
+    def test_added_same_attempt_id_under_two_revisions_is_not_chosen_between(self):
+        settings.resume(self.root, self.attempt)
+        settings.publish(self.root / settings.FOLDER / f"00002-{self.attempt}.json", dict(self.intent))
+        self.unclear(lambda: settings.pending(self.root), "시도 ID")
+        self.unclear(lambda: settings.resume(self.root, self.attempt))
+        self.assertTrue(self.refused("start", task=B).startswith(settings.UNCLEAR))
 
     def test_added_next_record_with_the_new_settings_and_another_ticket_is_not_taken_as_moved(self):
         wrong = self.carried(SOLO, ticket="0" * 64)

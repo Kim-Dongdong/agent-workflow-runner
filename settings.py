@@ -11,6 +11,7 @@ import contextlib
 import os
 import re
 import secrets
+import time
 from datetime import datetime, timezone
 
 from assessment import digest, encoded, parse
@@ -77,7 +78,14 @@ def _swap(path, data):
             out.write(encoded(data) + "\n")
             out.flush()
             os.fsync(out.fileno())
-        os.replace(temp, path)
+        for left in reversed(range(5)):  # On Windows another program that has the file open refuses this.
+            try:
+                os.replace(temp, path)
+                break
+            except PermissionError:
+                if not left:
+                    raise  # Nothing was replaced. The change stays at its intent.
+                time.sleep(0.1)
     finally:
         with contextlib.suppress(OSError):
             temp.unlink()
@@ -133,6 +141,8 @@ def _book(root):
         book.setdefault((int(found[1]), found[2]), set()).add(found[3] or "")
     for (revision, attempt), kinds in book.items():
         require("" in kinds and len(kinds) <= 2, UNCLEAR + f"{revision:05d}-{attempt}")
+    attempts = [attempt for _, attempt in book]  # An id names one attempt, whatever its revision.
+    require(len(set(attempts)) == len(attempts), UNCLEAR + "같은 시도 ID가 둘 이상의 회차에 있습니다.")
     return book
 
 
@@ -160,53 +170,74 @@ def _intent(root, revision, attempt):
 
 
 def _kept(root, row):
-    """A completed change left this task exactly the record it set. Later records are the task's own."""
+    """A completed change left this task exactly the record it set.
+
+    Only those two records are read. What the task wrote afterwards is its own, a record that was cut
+    while it was written included: the paths that work on the task judge that, not every request."""
     try:
-        history = _history(root / row["task"])
+        return all(_mark(_load(root / row["task"] / f"{row[at]:05d}.json")) == row[at + "_hash"]
+                   for at in ("last", "next"))
     except ValueError:
         return False
-    return (len(history) >= row["next"] and _mark(history[row["last"] - 1]) == row["last_hash"]
-            and _mark(history[row["next"] - 1]) == row["next_hash"])
 
 
 def _read(root):
     """(how many changes were completed, the intent of the one that is unfinished or None).
 
     Every record of every attempt is checked against the others and against the files they speak of:
-    completed changes number 1, 2, 3 without a gap, each completion agrees with its intent and with
-    the task records it left, and the settings file is the one the last of them wrote. Anything else
-    is not a state this procedure can have left, and is refused as it is."""
+    completed changes number 1, 2, 3 without a gap, each starts from the settings the one before it
+    left, each completion agrees with its intent and with the two task records it speaks of, the
+    settings file is the one the last of them wrote, and every attempt, one that was set aside
+    included, started from the settings its revision started from. Anything else is not a state this
+    procedure can have left, and is refused as it is."""
     book = _book(root)
     if not book:
+        # Settings with a revision and no record of a change: the records are gone. A lane's copy is
+        # not that: it carries the revision of the settings it was copied from. Whether the file can
+        # be read at all is judged by the paths that use it.
+        try:
+            current = parse((root / "project.json").read_bytes())
+        except (OSError, ValueError):
+            current = None
+        require(not isinstance(current, dict) or "test_env" in current or KEY not in current,
+                UNCLEAR + "설정에 회차가 있는데 변경 기록이 없습니다.")
         return 0, None
+    intents = {key: _intent(root, *key) for key in book}
     done = sorted(key for key, kinds in book.items() if ".done" in kinds)
     require([revision for revision, _ in done] == list(range(1, len(done) + 1)),
             UNCLEAR + "완료한 변경의 회차가 이어지지 않습니다.")
-    last = None
-    for revision, attempt in done:
-        last = _intent(root, revision, attempt)
-        path = _file(root, revision, attempt, ".done")
+    last, started = None, {}  # started: the settings each revision started from, by their mark.
+    for key in done:
+        intent, path = intents[key], _file(root, *key, ".done")
         record = _load(path)
-        require(record.get("attempt") == attempt and type(record.get("revision")) is int
-                and record["revision"] == revision and record.get("after_hash") == last["after_hash"]
-                and record.get("tasks") == [t["task"] for t in last["tasks"]]
-                and all(_kept(root, row) for row in last["tasks"]), UNCLEAR + path.name)
-    for (revision, attempt), kinds in book.items():
-        if ".void" in kinds:
-            path = _file(root, revision, attempt, ".void")
-            require(_load(path).get("attempt") == attempt and _intent(root, revision, attempt), UNCLEAR + path.name)
+        require((last is None or intent["before_hash"] == last["after_hash"])
+                and record.get("attempt") == key[1] and type(record.get("revision")) is int
+                and record["revision"] == key[0] and record.get("after_hash") == intent["after_hash"]
+                and record.get("tasks") == [t["task"] for t in intent["tasks"]]
+                and all(_kept(root, row) for row in intent["tasks"]), UNCLEAR + path.name)
+        started[key[0]], last = intent["before_hash"], intent
     unfinished = sorted(key for key, kinds in book.items() if kinds == {""})
     require(len(unfinished) <= 1, UNCLEAR + "끝나지 않은 변경이 둘 이상입니다.")
     if unfinished:
-        intent = _intent(root, *unfinished[0])
-        require(intent["revision"] == len(done) + 1
-                and (last is None or intent["before_hash"] == last["after_hash"]),
+        found = intents[unfinished[0]]
+        require(found["revision"] == len(done) + 1
+                and (last is None or found["before_hash"] == last["after_hash"]),
                 UNCLEAR + _file(root, *unfinished[0]).name)
-        return len(done), intent
-    current = _load(root / "project.json")
-    require(number(current) == len(done) and (last is None or _mark(current) == last["after_hash"]),
-            UNCLEAR + "설정 파일이 완료한 변경의 기록과 맞지 않습니다.")
-    return len(done), None
+        started[len(done) + 1] = found["before_hash"]
+    else:
+        found, current = None, _load(root / "project.json")
+        require(number(current) == len(done) and (last is None or _mark(current) == last["after_hash"]),
+                UNCLEAR + "설정 파일이 완료한 변경의 기록과 맞지 않습니다.")
+        started[len(done) + 1] = _mark(current)
+    for key, kinds in book.items():
+        require(started.get(key[0]) == intents[key]["before_hash"], UNCLEAR + _file(root, *key).name)
+        if ".void" in kinds:
+            path = _file(root, *key, ".void")
+            record = _load(path)
+            require(record.get("attempt") == key[1] and type(record.get("revision")) is int
+                    and record["revision"] == key[0]
+                    and record.get("before_hash") == intents[key]["before_hash"], UNCLEAR + path.name)
+    return len(done), found
 
 
 def pending(root):
@@ -253,8 +284,11 @@ def draft(root, values):
                                        "설정을 바꾸지 않습니다.")
         row = dict(task=folder.name, last=len(history), last_hash=_mark(history[-1]))
         if phase == "READY":
-            require(history[-1].get("profile") == before,
+            held = history[-1].get("profile")  # Compared by content: True is not the revision 1.
+            require(isinstance(held, dict) and _mark(held) == _mark(before),
                     f"{folder.name} 작업의 설정이 현재 설정과 다릅니다. 기록을 확인하세요.")
+            require(len(history) < LIMIT, f"{folder.name} 작업에 기록을 더 쓸 수 없습니다. 기록 번호의 한도에 "
+                                          "이르렀습니다. 설정을 바꾸지 않습니다.")
             tasks.append(row)
         else:
             others.append(dict(row, phase=phase))
@@ -268,9 +302,19 @@ def begin(root, plan, *, channel, request=None, shown=None):
     The intent keeps both settings whole, what the person was shown, and for each task the record it
     stands on and the exact record it will get, so a later resume compares whole records, not a field.
     When this stops part way the intent stays on disk: resume() or void() goes on from there."""
-    fresh = draft(root, {k: v for k, v in plan["after"].items() if k != KEY})
-    require(fresh == plan, "승인을 기다리는 동안 설정이나 작업 상태가 바뀌었습니다. 저장하지 않았습니다.")
-    intent = dict(attempt=secrets.token_hex(6), revision=plan["after"][KEY],
+    stale = "승인을 기다리는 동안 설정이나 작업 상태가 바뀌었습니다. 저장하지 않았습니다."
+    try:  # Compared as they would be stored, so a value that only compares equal is a difference.
+        fresh = draft(root, {k: v for k, v in plan["after"].items() if k != KEY})
+        same = encoded(fresh) == encoded(plan)
+    except (AttributeError, KeyError, TypeError):
+        same = False
+    require(same, stale)
+    plan = fresh  # What is written comes from the files as they are, not from what was handed in.
+    used = {found for _, found in _book(root)}
+    attempt = secrets.token_hex(6)
+    while attempt in used:
+        attempt = secrets.token_hex(6)
+    intent = dict(attempt=attempt, revision=plan["after"][KEY],
                   at=datetime.now(timezone.utc).isoformat(), channel=channel, request=request, shown=shown,
                   before=plan["before"], after=plan["after"], before_hash=_mark(plan["before"]),
                   after_hash=_mark(plan["after"]), others=plan["others"])
@@ -282,13 +326,17 @@ def begin(root, plan, *, channel, request=None, shown=None):
 
 
 def _task(root, intent, row):
-    """'old': still on the record the plan saw. 'moved': has exactly the record the intent set. Else 'conflict'."""
+    """'old': still on the record the plan saw, and the record it is to get is the one the intent set.
+    'moved': has exactly that record. Else 'conflict'.
+
+    The record to write is built and compared here, before any is written: an intent that no longer
+    yields the records it promised stops the change with nothing added."""
     try:
         history = _history(root / row["task"])
     except ValueError:
         return "conflict"
     if len(history) == row["last"] and _mark(history[-1]) == row["last_hash"]:
-        return "old"
+        return "old" if _mark(_carried(history[-1], intent)) == row["next_hash"] else "conflict"
     if (len(history) == row["next"] and _mark(history[-2]) == row["last_hash"]
             and _mark(history[-1]) == row["next_hash"]):
         return "moved"
@@ -326,7 +374,7 @@ def _told(intent, where, moved, waiting=()):
 def _stuck(intent, rows):
     named = [r["task"] for r in rows if r["state"] == "conflict"]
     return (UNCLEAR + f"변경 {intent['attempt']} (회차 {intent['revision']}). "
-            + ("다른 기록이 끼어든 작업: " + ", ".join(named) if named
+            + ("기록이 예정과 다른 작업: " + ", ".join(named) if named
                else "설정 파일이 이전 값도 새 값도 아닙니다."))
 
 
