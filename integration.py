@@ -62,14 +62,22 @@ def executed(output: bytes):
     return None
 
 
-TAIL = 64 * 1024  # A runner says how many tests ran at the end. Only this much of the end is read.
+PIECE = 8192  # A summary is a short line. A longer line is read in pieces of this size.
 
 
 def counted(sink):
-    """executed() of the end of a file the check wrote to. However much was printed, this much is held."""
-    sink.seek(0, os.SEEK_END)
-    sink.seek(max(0, sink.tell() - TAIL))
-    return executed(sink.read())
+    """executed() of everything in a file the check wrote to, held one line at a time: however much
+    was printed and wherever in it the summary is, the answer is the same and the memory is small."""
+    sink.seek(0)
+    last = [None] * len(COUNTERS)
+    for line in iter(lambda: sink.readline(PIECE), b""):
+        if b"est" not in line and b"passed" not in line:  # Every summary this reads has one of the two.
+            continue
+        for at, pattern in enumerate(COUNTERS):
+            found = re.findall(pattern, line)
+            if found:
+                last[at] = int(found[-1] or 0)
+    return next((count for count in last if count is not None), None)
 
 
 def _copy_objects(source, repo, commits):
