@@ -46,7 +46,8 @@
 │       └── closed.json           종료 표식 (active.json을 옮긴 것)
 └── audit/
     ├── approvals.jsonl           승인 양식의 요청과 응답
-    └── automation.jsonl          승인한 계획 아래 양식 없이 실행한 일
+    ├── automation.jsonl          승인한 계획 아래 양식 없이 실행한 일
+    └── errors.jsonl              예상하지 못한 오류가 난 위치
 ```
 
 병렬 배정과 Feature의 묶음은 Task마다 Git worktree를 만든다. worktree는 자신의 Git 관리 디렉터리(`<git-dir>/worktrees/<이름>/`)를 가지므로, 그 아래 `awr-claude/`에 해당 Task의 `project.json`과 `<TASK-ID>/0000N.json`이 따로 생긴다. 이 `project.json`에는 원래 설정에 검사용 환경 변수(`test_env`)가 더해져 있고, AWR은 이 필드가 있는 폴더를 작업 사본으로 판단해 그 폴더에서 직접 시작하는 요청을 거절한다.
@@ -64,6 +65,8 @@
 | `final.json` | 최종 승인 | `phase`(`ACCEPTED` 또는 `LOCAL_REVIEWED`), 최초 기준, 후보, 검토 식별자, Task별 커밋, 계획 ID 목록, 통합 시도 목록, 최종 CI 근거, 승인 요청 ID. `merged`는 항상 `false` |
 | `audit/approvals.jsonl` | 승인 양식을 띄울 때와 응답을 받을 때 | 요청 행(도구, 대상, 양식 본문의 해시, 작업 폴더)과 응답 행(승인 여부, 응답 시간) |
 | `audit/automation.jsonl` | 자동 커밋, 묶음 통합, Feature 작업자의 파일 도구 호출 | `auto_commit`, `auto_commit_rejected`, `integrate`, `lane` 이벤트. 대부분 식별자·해시·파일 이름이다. 자동 커밋 줄은 Git에 저장된 커밋 메시지(`message`), 요청한 메시지(`requested_message`), 커밋 규칙 판정(`rule_ok`)도 담는다 |
+
+`audit/errors.jsonl`은 도구가 예상하지 못한 예외로 끝났을 때 한 줄씩 늘어난다. 도구 이름, 시각, 예외 종류, AWR 코드의 파일 이름·줄·함수만 적는다. 인자, 예외 문구, 소스 줄은 적지 않는다(사용자가 입력한 값이나 파일 내용이 들어갈 수 있기 때문이다). 이 파일을 쓰지 못해도 요청의 응답은 같다. 사유가 있는 거절은 오류가 아니므로 적지 않는다. `awr_diagnose`가 건수와 마지막 위치를 보여 준다.
 
 `automation.jsonl`의 행은 승인이 아니다. 사람이 양식에 답한 일이 아니므로 `approvals.jsonl`에 섞지 않는다.
 

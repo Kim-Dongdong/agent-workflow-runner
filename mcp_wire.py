@@ -40,11 +40,12 @@ def _refusal(item):
     return None, None, "invalid_response"
 
 
-def serve(tool_definitions, dispatch, reader=None, writer=None, audit=None):
+def serve(tool_definitions, dispatch, reader=None, writer=None, audit=None, fault=None):
     """Serve one client. dispatch(name, arguments, ask) must validate its arguments.
 
     audit(name, arguments, event) stores each form request and its outcome. It must raise
-    when it cannot store one, which stops that request.
+    when it cannot store one, which stops that request. fault(name, error) is told of an error
+    that dispatch did not expect. What it does, or that it fails, changes nothing of the answer.
     """
     reader = sys.stdin.buffer if reader is None else reader
     writer = sys.stdout.buffer if writer is None else writer
@@ -173,8 +174,13 @@ def serve(tool_definitions, dispatch, reader=None, writer=None, audit=None):
                 failed = False
             except ValueError as exc:
                 text = str(exc)
-            except Exception:
+            except Exception as unexpected:
                 text = "도구 처리 중 오류가 발생했습니다. 상태를 확인하고 자동 재시도하지 마세요."
+                if fault is not None:
+                    try:
+                        fault(name, unexpected)
+                    except Exception:  # The record is a help. A folder that cannot be written stops nothing.
+                        pass
             send(id=rid, result={"content": [{"type": "text", "text": text}], "isError": failed})
         else:
             error(rid, -32601, "Method not found")

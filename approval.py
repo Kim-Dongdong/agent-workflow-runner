@@ -90,6 +90,38 @@ def record(folder, tool, args, event):
                          "Git 관리 폴더의 awr-claude/audit 쓰기 권한과 남은 공간을 확인하세요.") from None
 
 
+def fault(folder, tool, exc, kit):
+    """Append where an error nobody expected came from to <folder>/audit/errors.jsonl.
+
+    The tool, the time, the kind of error and the places in AWR's own code it passed through: file
+    name, line and function. Never the arguments, the message of the error or any line of source:
+    those may hold what a person typed or what a file says."""
+    frames, step = [], exc.__traceback__
+    while step is not None:
+        code = step.tb_frame.f_code
+        if Path(code.co_filename).resolve().parent == kit:
+            frames.append(dict(file=Path(code.co_filename).name, line=step.tb_lineno, function=code.co_name))
+        step = step.tb_next
+    _append(folder, "errors.jsonl", dict(at=datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+                                          tool=tool, error=type(exc).__name__, where=frames[-12:]))
+
+
+def faults(folder, limit=3):
+    """How many errors the record holds and the last few, newest last. Lines that cannot be read are counted apart."""
+    try:
+        lines = (folder / "audit" / "errors.jsonl").read_bytes().splitlines()
+    except OSError:
+        return dict(count=0, unread=0, last=[])
+    rows, unread = [], 0
+    for line in lines:
+        try:
+            row = json.loads(line)
+            rows.append({k: row.get(k) for k in ("at", "tool", "error", "where")})
+        except ValueError:
+            unread += 1
+    return dict(count=len(rows), unread=unread, last=rows[-limit:])
+
+
 def _append(folder, name, row):
     row["pid"] = os.getpid()
     line = json.dumps(row, ensure_ascii=False).encode("utf-8") + b"\n"

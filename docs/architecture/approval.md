@@ -8,7 +8,7 @@
 
 승인은 MCP 서버가 클라이언트(Claude Code)에 보내는 확인 양식에 대한 응답으로만 성립한다. 도구 인자, 채팅 문장, Agent의 판단은 승인을 대신하지 못한다. 이 원칙은 세 곳에서 강제된다.
 
-- 38개 도구의 입력 스키마는 모두 `additionalProperties: false`이고 승인을 뜻하는 속성이 없다. `manager.dispatch`는 스키마에 없는 인자가 하나라도 있으면 "승인이나 임의 경로를 인자로 넘길 수 없습니다"라며 거절한다. `tests/test_workflow.py`는 `approved: true`를 덧붙인 `awr_fix` 호출이 거절되는 것을 확인한다.
+- 39개 도구의 입력 스키마는 모두 `additionalProperties: false`이고 승인을 뜻하는 속성이 없다. `manager.dispatch`는 스키마에 없는 인자가 하나라도 있으면 "승인이나 임의 경로를 인자로 넘길 수 없습니다"라며 거절한다. `tests/test_workflow.py`는 `approved: true`를 덧붙인 `awr_fix` 호출이 거절되는 것을 확인한다.
 - 승인 여부를 돌려주는 `ask` 함수는 전송 계층(`mcp_wire.serve`)이 만들어 `dispatch(name, arguments, ask)`의 셋째 인자로 넘긴다. 도구 인자에서 만들어지는 값이 아니다.
 - 각 작업 모듈은 `ask(...)`가 정확히 `True`를 돌려준 경우에만 다음 줄로 넘어간다(`require(ask(prompt) is True, ...)`).
 
