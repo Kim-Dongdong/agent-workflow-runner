@@ -74,11 +74,12 @@ def _quoted(name):
     """A name as a form can show it with nothing lost: two names that differ never read the same.
 
     In quotes, so that one name with a comma in it is not read as two. The form joins every run of
-    white space into one space, and some characters cannot be seen at all. So any white space but a
-    plain space, and any character that does not print, is written as its number, and each space of
-    a run of spaces as a sign. The sign itself, were it in a name, is written as its number too."""
+    white space into one space, and many characters cannot be seen, or look like another. Whether a
+    character is seen is not something its category tells, so only a short list is written as it
+    is: the ASCII characters that print, and Hangul syllables. Every other character is written as
+    its number, and each space of a run of spaces as a sign."""
     def shown(c):
-        if c == " " or (c.isprintable() and not c.isspace() and c != "\u2420"):
+        if " " <= c <= "~" or "\uac00" <= c <= "\ud7a3":
             return c
         return f"\\u{ord(c):04x}" if ord(c) < 0x10000 else f"\\U{ord(c):08x}"
     text = "".join(map(shown, json.dumps(str(name), ensure_ascii=False)))
