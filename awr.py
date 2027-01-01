@@ -18,7 +18,7 @@ import settings
 import approval
 from approval import form
 from assessment import command, digest, encoded, evaluate, parse, reject_sensitive, validate
-from integration import executed
+from integration import counted
 from provider import adapter_spec, verify
 
 ALWAYS_LOCKED = (".github/", ".claude/", ".codex/", ".git/", "docs/awr/", "AGENTS.md",
@@ -189,25 +189,16 @@ def registered_root(batch):
     require(False, "병렬 작업을 배정한 작업 폴더를 찾지 못했습니다.")
 
 
-def _shown(process, sink):
-    """Pass what the check prints on to the terminal as it comes, and keep a copy to count from."""
-    out = getattr(sys.stdout, "buffer", None)
-    for chunk in iter(lambda: process.stdout.read1(65536), b""):
-        sink.write(chunk)
-        if out is not None:
-            out.write(chunk)
-            out.flush()
-        else:  # A stream of text only.
-            sys.stdout.write(chunk.decode("utf-8", errors="replace"))
-            sys.stdout.flush()
-
-
 def check_test(profile, quiet=False, before=None, home=None):
     """Run the registered check once. The result says how many tests ran: tests is a number, or None
-    when the summary is not one this reads. A caller does not pass a run known to be of none.
+    when that is not known. A caller does not pass a run known to be of none.
 
-    quiet: nothing the check prints reaches this process's output, which under MCP is the channel.
-    Otherwise it is shown as it comes, the two streams as one.
+    quiet: the check writes to a file of its own. Nothing it prints reaches this process's output,
+    which under MCP is the channel, and the count is read from the end of that file.
+    Otherwise the check is given this process's own output, the terminal of the person who typed
+    the command, exactly as before: what it prints is theirs to read as it comes, and is not read
+    here, so the count is not known. A pipe in between would change what the check sees (no
+    terminal, another encoding) and would wait on any process the check leaves behind.
 
     Everything that can fail without running the check happens first. before() is then called, which
     is where the caller records that the check is under way. NotStarted with stage "prepare" therefore
@@ -218,7 +209,7 @@ def check_test(profile, quiet=False, before=None, home=None):
     env = dict(os.environ, **profile.get("test_env", {}))
     try:
         # The output is kept only long enough to read how many tests ran.
-        sink = tempfile.TemporaryFile()
+        sink = tempfile.TemporaryFile() if quiet else None
     except OSError:
         raise check_runner.NotStarted("prepare", program, "output") from None
     try:
@@ -227,21 +218,14 @@ def check_test(profile, quiet=False, before=None, home=None):
         print("로컬 검사를 실행합니다.", flush=True)
         start = time.monotonic()
         # Do not let a child process inject output into the MCP stdio channel.
-        process = check_runner.spawn(argv, program, stdin=subprocess.DEVNULL,
-                                     stdout=sink if quiet else subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
-        if not quiet:
-            try:
-                _shown(process, sink)
-            except BaseException:
-                process.kill()
-                check_runner.wait(process)
-                raise
+        process = check_runner.spawn(argv, program, stdin=subprocess.DEVNULL, stdout=sink,
+                                     stderr=None if sink is None else subprocess.STDOUT, env=env)
         result = {"exit_code": check_runner.wait(process), "seconds": round(time.monotonic() - start, 2)}
-        sink.seek(0)
-        result["tests"] = executed(sink.read())
+        result["tests"] = None if sink is None else counted(sink)
         return result
     finally:
-        sink.close()
+        if sink is not None:
+            sink.close()
 
 
 def same_head(sha):
@@ -519,7 +503,8 @@ def run(args, ask=None, *, integration_failure=False, batch=None):
             save("TESTING")
 
         try:
-            result = check_test(profile, quiet=ask is not None, before=under_way,
+            # A lane's check has no terminal of its own: its process was started with none.
+            result = check_test(profile, quiet=ask is not None or bool(batch), before=under_way,
                                 home=registered_root(batch) if batch else None)
         except check_runner.NotStarted as stop:
             if stop.stage == "spawn":

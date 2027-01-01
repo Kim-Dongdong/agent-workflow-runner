@@ -110,7 +110,7 @@ stateDiagram-v2
 | --- | --- |
 | 시작 → `READY` | 작업 폴더가 깨끗하다. 기준 문서가 현재 HEAD에 커밋돼 있다. 같은 Task ID의 기록이 없다. 문서에 `[DEPENDS]`가 있으면 값이 `NONE`이다. 승인 뒤 HEAD가 그대로다 |
 | `READY` → `TESTING` | HEAD가 `work_sha`와 같다. 변경 파일이 있고 모두 `[EDIT]` 범위 안, 보호 경로 밖이다. 검사 실행 파일을 찾았고 검사 출력을 받을 준비가 됐다. 이 준비가 실패하면 기록을 남기지 않고 사유와 함께 거절하며 상태는 `READY` 그대로다 |
-| `TESTING` → `TESTED` / `LOCAL_FAILED` | 검사 명령의 종료 코드. 검사 전후로 변경 파일의 지문과 HEAD가 같아야 결과를 기록한다 |
+| `TESTING` → `TESTED` / `LOCAL_FAILED` | 검사 명령의 종료 코드. 종료 코드가 0이어도 출력에서 읽은 실행 건수가 0이면 `LOCAL_FAILED`다(터미널에서 직접 실행한 검사는 출력을 읽지 않는다). 검사 전후로 변경 파일의 지문과 HEAD가 같아야 결과를 기록한다 |
 | `TESTING` → `READY` (미기동) | 운영체제가 검사 프로세스의 생성을 거부한 경우에만. 사유를 `launch` 필드에 적은 기록을 한 건 덧붙인다. 설정, 작업 모드, 수정 허가 내용, 수정 횟수는 그대로다. 자동으로 다시 실행하지 않는다. 프로세스가 만들어진 뒤의 실패에는 적용하지 않는다([ADR-014](../adr/ADR-014-check-not-started.md)) |
 | `TESTED` → `REVIEWING` | `repo`가 `local`이 아니다. 작업 폴더가 깨끗하다. HEAD가 `work_sha`의 후손인 새 커밋이다. 이 SHA의 `call-<SHA>.lock`이 없다. diff에 바이너리·심볼릭 링크·하위 모듈이 없다. 후보에서 검사를 다시 실행해 통과한다. 필수 CI가 이 SHA에서 통과했다. 승인 전후의 CI 근거가 같다 |
 | `REVIEWING` → `PASS` / `FAIL` / `INCONCLUSIVE` | 평가 보고서가 형식에 맞고 후보 SHA·기준 지문·입력 지문이 일치하면 보고서의 판정을 따른다. 해석할 수 없거나 근거가 맞지 않으면 `INCONCLUSIVE`다 |
@@ -172,7 +172,7 @@ stateDiagram-v2
 
 `LOCAL_REVIEWED`는 공식 채택이 아니다. `final.json`의 `official`이 `false`다. 두 경우 모두 AWR은 병합하지 않는다.
 
-묶음 안의 Task는 병렬 배정과 같은 구조(worktree, 작업 키, `READY` → `TESTING` → `TESTED` / `LOCAL_FAILED`)를 쓴다. 다른 점은 세 가지다. Task별 독립 평가가 없어 `TESTED`가 통합의 조건이다. 후보 커밋을 양식 없이 자동으로 만든다. 검사 출력에서 실행 건수를 읽어 0건이면 `LOCAL_FAILED`로 기록한다(건수를 읽을 수 없으면 종료 코드만 본다).
+묶음 안의 Task는 병렬 배정과 같은 구조(worktree, 작업 키, `READY` → `TESTING` → `TESTED` / `LOCAL_FAILED`)를 쓴다. 다른 점은 두 가지다. Task별 독립 평가가 없어 `TESTED`가 통합의 조건이다. 후보 커밋을 양식 없이 자동으로 만든다. 병렬 배정과 같이 검사 출력에서 실행 건수를 읽어 0건이면 `LOCAL_FAILED`로 기록한다(건수를 읽을 수 없으면 종료 코드만 본다).
 
 ## 검사 결과와 후보의 결합
 
