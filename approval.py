@@ -79,6 +79,8 @@ def record(folder, tool, args, event):
             row.update(requested_at=now, tool=tool, operation=operation, task_id=args.get("task"),
                        batch_id=batch, target={k: args[k] for k in TARGET if k in args},
                        workdir=str(Path.cwd()), message_hash=event["message_hash"])
+            if event.get("channel"):  # Only a request that did not come through the conversation says so.
+                row["channel"] = event["channel"]
         else:
             row.update(responded_at=now, duration_ms=event["duration_ms"], action=event["action"],
                        confirmed=event["confirmed"], approved=event["approved"], reason=event["reason"])

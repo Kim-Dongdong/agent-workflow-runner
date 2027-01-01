@@ -14,6 +14,7 @@ import secrets
 import time
 from datetime import datetime, timezone
 
+import check_runner
 from assessment import digest, encoded, parse
 
 FOLDER = "changes"
@@ -28,6 +29,9 @@ UNFINISHED = ("설정 변경이 끝나지 않았습니다. 그 변경을 이어�
 UNCLEAR = "설정 변경 기록을 판별할 수 없습니다. 자동으로 고르지 않습니다. 기록을 지우거나 고치지 말고 확인하세요: "
 NOTHING = "적용된 것이 없는 변경입니다. 무효로 하고 다시 요청하세요."
 WAITING = ("TESTING", "REVIEWING")
+SHELLS = ("bash", "sh", "zsh", "cmd", "powershell", "pwsh", "wscript", "cscript")
+LABELS = dict(repo="저장소", required="필수 CI", test="검사 명령", adapter="CI 어댑터",
+              feature_limit="Feature 동시 구현 상한")
 
 
 def require(ok, why):
@@ -40,6 +44,79 @@ def number(profile):
     value = profile.get(KEY, 0)
     require(type(value) is int and value >= 0, "설정 회차가 올바르지 않습니다.")
     return value
+
+
+def direct(test):
+    """The conversation path registers a program to run, never a shell that would run a line of text."""
+    require(test and test[0].lower().split(".")[0] not in SHELLS, "직접 실행할 테스트 도구와 인수만 등록하세요.")
+
+
+def rules(repo, checks, test, adapter, limit):
+    """What settings may hold. The first registration and every change ask the same questions.
+
+    adapter is only asked whether there is one: the file it names is pinned by the caller."""
+    local = repo == "local"
+    require(local or re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", repo)
+            and not set(repo.split("/")) & {"..", "."}, "예시는 owner/repo 또는 local입니다.")
+    require((local and not adapter and not checks) or
+            (not local and checks and (adapter or repo.count("/") == 1)),
+            "local은 CI를 사용하지 않습니다. 원격 저장소는 --check를 지정하세요.")
+    require(test and all(n.strip() == n and n for n in checks)
+            and len(set(checks)) == len(checks), "검사 이름과 로컬 검사 명령을 확인하세요.")
+    require(all(re.fullmatch(r"[\w.\\/:@=,+-]+", a) for a in test),
+            "로컬 검사에는 공백·셸 기호·비밀값 없이 실행 파일과 인수만 따로 지정하세요.")
+    if limit is not None:  # Only lowers the cap for new Features. Absent means the default of three.
+        require(type(limit) is int and 1 <= limit <= 3, "동시 구현 상한은 1, 2, 3 중 하나입니다.")
+
+
+def _said(key, value):
+    if value is None:
+        return "3건 (기본값)" if key == "feature_limit" else "없음"
+    if key in ("required", "test") and isinstance(value, list):
+        return (" " if key == "test" else ", ").join(map(str, value)) or "없음"
+    if key == "adapter" and isinstance(value, dict):
+        return f"{value.get('path')} · {str(value.get('sha256'))[:12]}"
+    return f"{value}건" if key == "feature_limit" else str(value)
+
+
+def differences(before, after):
+    """The settings that differ, as [label, before, after]. The revision is the procedure's own."""
+    keys = [*LABELS, *sorted((set(before) | set(after)) - set(LABELS))]
+    return [[LABELS.get(key, key), _said(key, before.get(key)), _said(key, after.get(key))]
+            for key in keys if key != KEY and before.get(key) != after.get(key)]
+
+
+def found(test):
+    """(whether the program of this check can be started from here now, where it is or why not)."""
+    try:
+        return True, str(check_runner.resolve(list(test))[0])
+    except check_runner.NotStarted as stop:
+        return False, check_runner.describe(stop.record())
+    except (OSError, ValueError, TypeError, IndexError):
+        return False, "검사 실행 파일을 확인하지 못했습니다."
+
+
+def held(root, plan):
+    """While a task waits at READY, a change may not lessen what checks it.
+
+    Such a task was given leave to go on under the settings it saw, and one that waits after a failed
+    check must still meet the check that failed. The repository, the CI adapter and the required
+    checks therefore stay, but for checks that are added. The check command may be corrected only
+    when the old one never started: its program cannot be found now, or every waiting task's record
+    says why it was not started. That the old one did not start says nothing of how strict the new
+    one is. A person reads that on the form."""
+    if not plan["tasks"]:
+        return
+    before, after = plan["before"], plan["after"]
+    why = "허가를 받고 기다리는 작업이 있습니다(" + ", ".join(row["task"] for row in plan["tasks"]) + "). "
+    later = " 그 작업들을 끝내거나 검사를 실행한 뒤에 요청하세요."
+    require(after.get("repo") == before.get("repo") and after.get("adapter") == before.get("adapter"),
+            why + "저장소와 CI 어댑터는 바꿀 수 없습니다." + later)
+    require(set(before.get("required") or []) <= set(after.get("required") or []),
+            why + "필수 CI는 더할 수만 있습니다." + later)
+    if after.get("test") != before.get("test") and found(before.get("test") or [])[0]:
+        require(all("launch" in _history(root / row["task"])[-1] for row in plan["tasks"]),
+                why + "검사 명령은 기존 명령이 시작되지 못한 경우에만 고칠 수 있습니다." + later)
 
 
 def _move(source, target):

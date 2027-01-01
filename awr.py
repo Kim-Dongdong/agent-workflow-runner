@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import os
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,7 @@ import check_runner
 import locks
 import programs
 import settings
+import approval
 from approval import form
 from assessment import command, digest, encoded, evaluate, parse, reject_sensitive, validate
 from integration import executed
@@ -233,6 +235,131 @@ def records():
     return Path(git("rev-parse", "--absolute-git-dir").strip()) / "awr-claude"
 
 
+def approved(root, ask, label, kind, what, impact, rows, note):
+    """Ask for a change of the settings, or for going on with one. Returns the id of the request.
+
+    The conversation path shows a form. The terminal path asks a person to type the label, and for
+    these requests only it writes the request and the answer to the approval log as the form does."""
+    text = form(kind, Path.cwd().name, what, impact, rows, files="없음 · Git 관리 폴더의 설정과 작업 기록만 변경",
+                detail=f"{label}  ·  {Path.cwd()}\n{note}")
+    if ask is not None:
+        require(ask(text) is True, "확인이 취소됐습니다.")
+        return getattr(ask, "request_id", None)
+    human()
+    request = "awr-" + secrets.token_hex(12)
+    text = text[:text.request_id_at] + request + text[text.request_id_at:]
+    print(text, flush=True)
+    approval.record(root, "awr_settings", {}, dict(
+        event="request", request_id=request, channel="terminal",
+        message_hash=hashlib.sha256(text.encode("utf-8", errors="backslashreplace")).hexdigest()))
+    began, typed = time.monotonic(), False
+    try:
+        typed = input(f"계속하려면 {label} 입력 > ").strip() == label
+    except (EOFError, KeyboardInterrupt):
+        pass
+    approval.record(root, "awr_settings", {}, dict(
+        event="response", request_id=request, action="accept" if typed else "decline", confirmed=typed or None,
+        approved=typed, reason=None if typed else "declined", duration_ms=round((time.monotonic() - began) * 1000)))
+    require(typed, "취소했습니다.")
+    return request
+
+
+def _tasks(names):
+    return ", ".join(names[:6]) + (f" 외 {len(names) - 6}건" if len(names) > 6 else "") if names else "없음"
+
+
+def change(root, args, ask):
+    """Ask for new settings and, when approved, apply them. The caller holds the lock until this returns."""
+    config = root / "project.json"
+    require(config.is_file(), "등록된 설정이 없습니다. 먼저 저장소를 등록하세요.")
+    before = read(config)
+    values = {k: v for k, v in before.items() if k != settings.KEY}
+    given = {k: getattr(args, k, None) for k in ("repo", "check", "test", "adapter", "feature_limit")}
+    given["test"] = given["test"] or None
+    require(any(v is not None for v in given.values()), "바꿀 설정을 하나 이상 지정하세요.")
+    if given["repo"] is not None:
+        values["repo"] = given["repo"]
+        if given["repo"] == "local":
+            values["adapter"] = None  # A local project has no CI to ask.
+    if given["check"] is not None:
+        values["required"] = list(given["check"])
+    if given["test"]:
+        values["test"] = list(given["test"])
+    if given["feature_limit"] is not None:
+        values["feature_limit"] = given["feature_limit"]
+    settings.rules(values.get("repo"), values.get("required"), values.get("test"),
+                   given["adapter"] or values.get("adapter"), values.get("feature_limit"))
+    if ask is not None and given["test"]:
+        settings.direct(values["test"])
+    if given["adapter"]:  # Only a person at a terminal names the file. Unnamed, the pinned one stays as it is.
+        require(ask is None, "CI 어댑터는 터미널에서만 바꿀 수 있습니다.")
+        values["adapter"] = adapter_spec(given["adapter"])
+    reject_sensitive(encoded(values))
+    plan = settings.draft(root, values)
+    settings.held(root, plan)
+    moved = [row["task"] for row in plan["tasks"]]
+    others = [f"{row['task']}({row['phase']})" for row in plan["others"]]
+    starts, where = settings.found(plan["after"]["test"])
+    rows = [["프로젝트", Path.cwd().name],
+            ["설정 회차", f"{settings.number(plan['before'])} → {plan['after'][settings.KEY]}"],
+            *[[label, f"{old} → {new}"] for label, old, new in settings.differences(plan["before"], plan["after"])],
+            ["검사 실행 파일", where if starts else "지금 찾지 못함 · " + where],
+            ["새 설정으로 옮기는 작업", _tasks(moved)],
+            ["옮기지 않는 작업", _tasks(others)]]
+    note = ("등록한 설정을 위 값으로 바꿉니다. 검사를 실행하지 않습니다.\n"
+            "허가를 받고 기다리는 작업(READY)은 새 설정으로 옮깁니다. 그 밖의 작업이 이전 설정에서 얻은 검사·평가 결과는 "
+            "새 설정에서 쓰지 못하며, 이어 가려면 새 작업 번호로 다시 시작합니다.\n"
+            "새 검사 명령이 이전 명령만큼 엄격한지는 AWR이 판단하지 못합니다. 위 값을 직접 확인하세요.\n"
+            "도중에 끊기면 조회만 할 수 있고, 같은 도구에 시도 ID를 지정해 이어서 적용하거나 무효로 합니다.")
+    request = approved(root, ask, "SETTINGS", "프로젝트 설정 변경",
+                       " · ".join(f"{label}: {new}" for label, _, new in
+                                  settings.differences(plan["before"], plan["after"])),
+                       f"설정과 READY 작업 {len(moved)}건의 기록 변경 · 검사 실행 없음", rows, note)
+    told = settings.begin(root, plan, channel="terminal" if ask is None else "conversation", request=request,
+                          shown=rows)
+    print(encoded(told))
+    return told
+
+
+def recover(root, args, ask):
+    """Go on with the unfinished change of this id, or set it aside. It takes no new values: what is
+    applied is the intent on disk, shown again and approved again."""
+    attempt, action = args.attempt, getattr(args, "action", None)
+    require(action in ("resume", "void") and all(getattr(args, k, None) in (None, []) for k in
+                                                 ("repo", "check", "test", "adapter", "feature_limit")),
+            "끝나지 않은 변경에는 시도 ID와 이어서 적용(resume) 또는 무효(void)만 지정합니다. 새 값은 받지 않습니다.")
+    config = root / "project.json"
+    require(not config.is_file() or "test_env" not in read(config), "병렬 작업 사본의 설정은 원래 저장소에서 바꿉니다.")
+    told = settings.report(root)
+    if told is None or told["attempt"] != attempt or told["stage"] == "conflict":
+        # Already complete, already set aside, not this one, or unclear: settings answers or refuses. No form.
+        result = settings.resume(root, attempt) if action == "resume" else settings.void(root, attempt)
+        return result or dict(attempt=attempt, stage="void")
+    require(action != "resume" or told["stage"] == "replaced", settings.NOTHING)
+    require(action != "void" or told["stage"] == "intent",
+            "이미 적용되기 시작한 변경은 무효로 할 수 없습니다. 이어서 적용하세요.")
+    intent = settings.pending(root)
+    rows = [["프로젝트", Path.cwd().name], ["시도 ID", attempt],
+            ["설정 회차", f"{settings.number(intent['before'])} → {intent['revision']}"],
+            *[[label, f"{old} → {new}"] for label, old, new in settings.differences(intent["before"], intent["after"])],
+            ["처음 요청", f"{intent.get('at')} · {intent.get('channel')} · {intent.get('request') or '요청 ID 없음'}"],
+            ["이미 옮긴 작업", _tasks(told["moved"])], ["아직 옮기지 않은 작업", _tasks(told["waiting"])]]
+    if action == "resume":
+        request = approved(root, ask, "RESUME", "프로젝트 설정 변경 · 이어서 적용",
+                           f"끊긴 변경 {attempt}의 남은 기록을 씁니다", "설정은 이미 새 값 · 남은 작업 기록과 완료 기록 작성",
+                           rows, "처음 승인한 변경을 디스크의 기록 그대로 끝까지 적용합니다. 새 값은 받지 않습니다.")
+        result = settings.resume(root, attempt)
+    else:
+        request = approved(root, ask, "VOID", "프로젝트 설정 변경 · 무효 처리",
+                           f"적용된 것이 없는 변경 {attempt}를 무효로 남깁니다", "설정과 작업 기록은 그대로 · 무효 기록만 추가",
+                           rows, "이 변경은 아무것도 적용하지 않은 채 끊겼습니다. 무효로 한 뒤 필요하면 다시 요청합니다.")
+        settings.void(root, attempt)
+        result = dict(attempt=attempt, stage="void")
+    result = dict(result, request=request)
+    print(encoded(result))
+    return result
+
+
 def run(args, ask=None, *, integration_failure=False, batch=None):
     """'ask' is a local client callback supplied by the server, never a tool argument."""
     def decision(label, message, kind, what, impact, rows, **effects):
@@ -246,6 +373,11 @@ def run(args, ask=None, *, integration_failure=False, batch=None):
     root = records()
     config = root / "project.json"
     op = args.op
+    if op == "settings":
+        if getattr(args, "attempt", None):
+            return recover(root, args, ask)  # The one request that an unfinished change does not stop.
+        settings.guard(root)
+        return change(root, args, ask)
     if op != "status":
         settings.guard(root)  # An unfinished change of the settings stops everything but a query.
         require(not (root / "batches" / "active.json").exists(),
@@ -260,20 +392,11 @@ def run(args, ask=None, *, integration_failure=False, batch=None):
             human()
         require(not config.exists(), "이미 등록된 작업 사본입니다. 프로젝트 설정을 덮어쓰지 않습니다.")
         local = args.repo == "local"
-        require(local or re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", args.repo)
-                and not set(args.repo.split("/")) & {"..", "."}, "예시는 owner/repo 또는 local입니다.")
-        require((local and not args.adapter and not args.check) or
-                (not local and args.check and (args.adapter or args.repo.count("/") == 1)),
-                "local은 CI를 사용하지 않습니다. 원격 저장소는 --check를 지정하세요.")
-        require(args.test and all(n.strip() == n and n for n in args.check)
-                and len(set(args.check)) == len(args.check), "검사 이름과 로컬 검사 명령을 확인하세요.")
-        require(all(re.fullmatch(r"[\w.\\/:@=,+-]+", a) for a in args.test),
-                "로컬 검사에는 공백·셸 기호·비밀값 없이 실행 파일과 인수만 따로 지정하세요.")
+        limit = getattr(args, "feature_limit", None)
+        settings.rules(args.repo, args.check, args.test, args.adapter, limit)
         profile = {"repo": args.repo, "required": args.check, "test": args.test,
                    "adapter": adapter_spec(args.adapter) if args.adapter else None}
-        limit = getattr(args, "feature_limit", None)
-        if limit is not None:  # Only lowers the cap for new Features. Absent means the default of three.
-            require(type(limit) is int and 1 <= limit <= 3, "동시 구현 상한은 1, 2, 3 중 하나입니다.")
+        if limit is not None:
             profile["feature_limit"] = limit
         reject_sensitive(encoded(profile))
         print(encoded(profile))
@@ -499,6 +622,15 @@ def main():
     setup.add_argument("--check", action="append", default=[])
     setup.add_argument("--adapter", help="별도 CI용 외부 Python 검증 스크립트")
     setup.add_argument("--test", nargs=argparse.REMAINDER, required=True)
+    change_ = sub.add_parser("settings", help="등록한 설정 변경. 끝나지 않은 변경은 --resume 또는 --void로만")
+    change_.add_argument("--repo")
+    change_.add_argument("--check", action="append", default=None)
+    change_.add_argument("--no-checks", action="store_true", help="필수 CI를 비움 (local로 바꿀 때)")
+    change_.add_argument("--adapter", help="별도 CI용 외부 Python 검증 스크립트. 지정하지 않으면 그대로 둠")
+    change_.add_argument("--feature-limit", type=int, dest="feature_limit")
+    change_.add_argument("--resume", metavar="시도ID")
+    change_.add_argument("--void", metavar="시도ID")
+    change_.add_argument("--test", nargs=argparse.REMAINDER)
     for name, help_text in (
         ("start", "커밋한 공개 기준, 편집 범위와 검사 명령 확인 후 시작"),
         ("brief", "현재 허용된 작업 한 건만 출력"),
@@ -514,6 +646,13 @@ def main():
             parser.add_argument("pr", type=int)
     try:
         args = cli.parse_args()
+        if args.op == "settings":
+            require(not (args.resume and args.void) and not (args.no_checks and args.check),
+                    "--resume과 --void, --check와 --no-checks는 함께 쓸 수 없습니다.")
+            args.attempt = args.resume or args.void
+            args.action = "resume" if args.resume else "void" if args.void else None
+            if args.no_checks:
+                args.check = []
         if args.op == "status":
             run(args)
         else:  # The lock the conversation path takes, so the two paths never change records at once.

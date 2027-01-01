@@ -45,7 +45,7 @@ python <plugin-root>\awr.py setup team/subgroup/repo --check "unit" --check "int
 
 - 표준 입력·출력이 터미널이 아니다. 또는 환경 변수 `CLAUDECODE`, `CODEX_THREAD_ID`, `CI` 가운데 값이 있는 것이 있다. 즉 AI 세션이나 CI 작업 안에서는 등록할 수 없다.
 - 현재 폴더가 Git 저장소 루트가 아니다.
-- 이 작업 사본에 이미 설정이 있다(`<git-dir>/awr-claude/project.json`). 기존 설정은 덮어쓰지 않는다.
+- 이 작업 사본에 이미 설정이 있다(`<git-dir>/awr-claude/project.json`). 기존 설정은 덮어쓰지 않는다. 저장소와 필수 CI는 설정 변경(`awr_settings`, `awr.py settings`)으로 바꾸고, 외부 CI 어댑터의 교체와 재고정은 터미널의 `awr.py settings --adapter <경로>`로만 한다([ADR-015](../adr/ADR-015-approved-settings-change.md)).
 - 병렬 배정이나 Feature가 진행 중이다.
 
 이 경로로 등록한 설정은 MCP 승인 양식을 거치지 않으므로 승인 감사 기록(`approvals.jsonl`)에 남지 않는다. Feature의 동시 구현 상한(`feature_limit`)은 이 명령으로 지정할 수 없다.

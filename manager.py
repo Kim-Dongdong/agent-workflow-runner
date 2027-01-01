@@ -49,6 +49,13 @@ TOOLS = [
     tool("setup", "저장소별 로컬 검사 명령 배열 및 필수 CI 등록 요청. GitHub는 owner/repo, CI 미사용은 local과 빈 checks. "
          "feature_limit은 Feature의 동시 구현 상한을 1이나 2로 낮출 때만 지정. 생략하면 3.",
          optional=("feature_limit",), repo=STRING, checks=LIST, test=LIST, feature_limit=LIMIT),
+    tool("settings", "등록한 설정의 변경 요청. 바꿀 항목만 지정: repo, checks(필수 CI 전체), test(검사 명령 배열), "
+         "feature_limit. 확인 양식에서 승인해야 저장. 허가를 받고 기다리는 작업(READY)은 새 설정으로 옮긴다. "
+         "awr_overview의 settings_change가 있으면 새 값은 받지 않는다. 그 attempt와 action만 지정: "
+         "stage가 replaced면 resume(이어서 적용), intent면 void(무효 처리 뒤 다시 요청).",
+         optional=("repo", "checks", "test", "feature_limit", "attempt", "action"),
+         repo=STRING, checks=LIST, test=LIST, feature_limit=LIMIT,
+         attempt=dict(STRING, pattern="^[0-9a-f]{12}$"), action=dict(STRING, enum=["resume", "void"])),
     tool("criteria", "구현 전 공개 초안만 별도 Codex에 보내 기준 누락과 시험 사례 검토 요청. 개발자 확인 필요.", task=ID),
     tool("commit", "사용자가 요청한 한정된 로컬 커밋. 전체 변경 파일 이름을 명시. 원격 작업 없음.",
          task=ID, kind=dict(STRING, enum=["baseline", "candidate"]), files=LIST),
@@ -175,8 +182,13 @@ def overview(root):
             current = dict(id=state["feature"], phase=state["phase"], done=state["done"], wave=state["wave"])
         except (ValueError, KeyError, TypeError, OSError):
             current = dict(phase="BLOCKED")
+    try:  # An unfinished change of the settings: until it is finished or set aside only queries go on.
+        unfinished = settings.report(root)
+    except ValueError as unclear:
+        unfinished = dict(stage="unclear", reason=str(unclear))
     return dict(project=Path.cwd().name, head=awr.head(), tasks=tasks, configured=bool(profile), batch=batch,
-                feature=current,
+                feature=current, settings_change=unfinished,
+                revision=profile.get(settings.KEY, 0) if profile else None,
                 repo=profile["repo"] if profile else None, checks=profile["required"] if profile else [],
                 test=profile["test"] if profile else [], github_hint=match[1] if match else None,
                 changed=sorted(set(filter(None, files.split("\0"))))[:128])
@@ -231,6 +243,12 @@ def dispatch(name, args, ask):
     if op in READ_ONLY:
         return route(root, op, args, ask)
     with parallel.exclusive(root):  # Also before the first registration: the lock does not depend on a file.
+        if op == "settings":  # It asks the same itself, but for going on with the unfinished change.
+            value = awr.run(SimpleNamespace(op=op, repo=args.get("repo"), check=args.get("checks"),
+                                            test=args.get("test"), adapter=None,
+                                            feature_limit=args.get("feature_limit"), attempt=args.get("attempt"),
+                                            action=args.get("action")), ask=ask)
+            return dict(overview(root), change=value)
         settings.guard(root)
         return route(root, op, args, ask)
 
@@ -256,9 +274,7 @@ def route(root, op, args, ask):
     if op == "setup":
         args = dict(repo=args["repo"], check=args["checks"], test=args["test"], adapter=None,
                     feature_limit=args.get("feature_limit"))
-        awr.require(args["test"] and args["test"][0].lower().split(".")[0] not in
-                    ("bash", "sh", "zsh", "cmd", "powershell", "pwsh", "wscript", "cscript"),
-                    "직접 실행할 테스트 도구와 인수만 등록하세요.")
+        settings.direct(args["test"])
     value = awr.run(SimpleNamespace(op=op, **args), ask=ask)
     if op == "setup":
         return overview(root)
