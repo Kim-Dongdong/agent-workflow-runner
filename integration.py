@@ -62,6 +62,16 @@ def executed(output: bytes):
     return None
 
 
+TAIL = 64 * 1024  # A runner says how many tests ran at the end. Only this much of the end is read.
+
+
+def counted(sink):
+    """executed() of the end of a file the check wrote to. However much was printed, this much is held."""
+    sink.seek(0, os.SEEK_END)
+    sink.seek(max(0, sink.tell() - TAIL))
+    return executed(sink.read())
+
+
 def _copy_objects(source, repo, commits):
     # No remote, alternate object store, source worktree registration or hardlinks.
     # Stream via a temporary file so large repositories do not fill Python memory.
@@ -152,12 +162,15 @@ def integrate(base_sha: str, candidates: dict, test: list, env: dict, feature=Fa
             argv = check_runner.resolve(list(test), cwd=repo, env=run_env, avoid=[source])
             started = time.monotonic()
             # Output never reaches the caller. It is kept only to read the test count.
-            with tempfile.TemporaryFile(dir=str(temp_root)) as sink:
+            try:
+                kept = tempfile.TemporaryFile(dir=str(temp_root))
+            except OSError:  # Known not to have run, and said as that.
+                raise check_runner.NotStarted("prepare", test[0], "output") from None
+            with kept as sink:
                 process = check_runner.spawn(argv, test[0], cwd=repo, env=run_env, stdin=subprocess.DEVNULL,
                                              stdout=sink, stderr=subprocess.STDOUT)
                 code = check_runner.wait(process)
-                sink.seek(0)
-                report["tests"] = executed(sink.read())
+                report["tests"] = counted(sink)
             report.update(exit_code=code, elapsed_seconds=round(time.monotonic() - started, 3))
             _check_snapshot(repo, snapshot)
             if code:
