@@ -55,8 +55,9 @@ def unsaid(case):
 
 
 class Terminal(workflow.Flow):
-    """A solo check typed at a terminal. The check is given the terminal itself, as before, so that
-    what it prints is the person's to read. Its count is therefore not read, and is kept as unknown."""
+    """A solo check typed as a command. Where this process's output is no terminal (a pipe, a log,
+    another program), the check writes to a file, is counted, and what it printed is passed on.
+    A person at a terminal is the one exception: the check is given the terminal itself."""
     def setUp(self):
         super().setUp()
         unsaid(self)
@@ -66,19 +67,49 @@ class Terminal(workflow.Flow):
     def last(self):
         return json.loads(sorted(self.history.glob("[0-9]*.json"))[-1].read_text(encoding="utf-8"))
 
-    def test_control_check_at_a_terminal_is_given_the_terminal_and_not_a_pipe(self):
+    def test_regression_typed_check_that_ran_nothing_is_a_local_failure_where_output_is_no_terminal(self):
+        self.start(local=True)
+        self.code.write_text(workflow.GOOD)
+        with saying(COUNT=0, LOUD=3):
+            said = self.cli("test", TASK, fail=True)
+        self.assertIn(ZERO, said)
+        for part in ("noise 2", "warning 2", "Ran 0 tests in 0.010s"):  # Passed on once the check ended.
+            self.assertIn(part, said)
+        kept = self.last()
+        self.assertEqual((kept["phase"], kept["local"]["exit_code"], kept["local"]["tests"]), ("LOCAL_FAILED", 0, 0))
+
+    def test_control_typed_check_that_ran_some_tests_passes_and_keeps_the_count(self):
+        self.start(local=True)
+        self.code.write_text(workflow.GOOD)
+        said = self.cli("test", TASK)
+        self.assertIn("Ran 2 tests in 0.010s", said)
+        self.assertNotIn("실행 건수는 확인하지 않았습니다", said)
+        self.assertEqual((self.last()["phase"], self.last()["local"]["tests"]), ("TESTED", 2))
+
+    def test_regression_typed_check_again_before_the_review_that_ran_nothing_sends_nothing(self):
+        self.prepare()
+        with saying(COUNT=0):
+            said = self.cli("review", TASK, "17", fail=True)
+        self.assertIn("현재 후보의 검사가 0건 실행됐습니다. 통과로 인정하지 않습니다. Codex 미호출.", said)
+        self.stub["evaluate"].assert_not_called()
+        self.stub["verify"].assert_not_called()
+        self.assertEqual((self.last()["phase"], self.last()["local"]["tests"]), ("LOCAL_FAILED", 0))
+
+    def test_control_person_at_a_terminal_gets_the_check_on_the_terminal_and_is_told_it_was_not_counted(self):
         self.start(local=True)
         self.code.write_text(workflow.GOOD)
         given, real = [], check_runner.spawn
 
         def spawn(argv, program, **options):
-            given.append(options)
+            given.append(options)  # The real terminal of whoever runs these tests is not written to.
             return real(argv, program, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                         env=options["env"])
-        with patch.object(check_runner, "spawn", side_effect=spawn), saying(COUNT=0):
-            self.cli("test", TASK)
+        with patch.object(check_runner, "spawn", side_effect=spawn), patch.object(awr, "_terminal", return_value=True), \
+                saying(COUNT=0):
+            said = self.cli("test", TASK)
         options, = given
         self.assertEqual((options["stdin"], options["stdout"], options["stderr"]), (subprocess.DEVNULL, None, None))
+        self.assertIn("검사 출력을 터미널에 그대로 보냈습니다. 실행 건수는 확인하지 않았습니다.", said)
         kept = self.last()
         self.assertEqual((kept["phase"], kept["local"]["exit_code"]), ("TESTED", 0))
         self.assertIsNone(kept["local"]["tests"], "what the terminal was given is not read, so nothing is claimed of it")
@@ -88,10 +119,20 @@ class Terminal(workflow.Flow):
         self.code.write_text(workflow.GOOD)
         with patch.object(check_runner, "spawn", side_effect=lambda argv, program, **options: subprocess.Popen(
                 argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=options["env"])), \
-                saying(EXIT=1):
+                patch.object(awr, "_terminal", return_value=True), saying(EXIT=1):
             said = self.cli("test", TASK, fail=True)
         self.assertIn("로컬 검사가 실패했습니다", said)
         self.assertEqual(self.last()["phase"], "LOCAL_FAILED")
+
+    def test_added_output_that_is_no_terminal_is_not_one_and_a_closed_one_is_not_either(self):
+        with patch.object(awr.sys, "stdout", io.StringIO()):
+            self.assertFalse(awr._terminal())
+        closed = io.StringIO()
+        closed.close()
+        with patch.object(awr.sys, "stdout", closed):
+            self.assertFalse(awr._terminal())
+        with patch.object(awr.sys, "stdout", None):
+            self.assertFalse(awr._terminal())
 
 
 for inherited in [name for name in dir(workflow.Flow) if name.startswith("test_")]:
@@ -254,25 +295,46 @@ class Lanes(Counted):
         self.assertIn("통합 검사를 시작하지 못했습니다", result["reason"])
 
 
-class End(Counted):
-    """Only the end of what a check printed is read: the summary is there, and the rest may be of any size."""
+class Whole(Counted):
+    """All of what a check printed is read, a line at a time: the summary counts wherever it is."""
+    SAMPLES = (b"Ran 1 test in 0.1s\nRan 0 tests in 0.0s\n", b"Ran 0 tests in 0.1s\n=== 7 passed in 0.02s ===\n",
+               b"Ran 1 test in 0.1s\n=== no tests ran in 0.02s ===\n", b"", b"ok", b"Tests:       4 passed, 4 total",
+               b"===== 3 passed, 1 skipped in 0.12s =====", b"=" * 100000 + b"\nTotal tests: 9\r\n",
+               b"Tests run: 2, Failures: 0\nTests run: 5, Failures: 0, Errors: 0", b"Ran 12 tests in 0.3s\n\nOK",
+               b"============ no tests ran in 0.01s ============", b"no newline at the end Ran 3 tests in 1s")
+
     def read(self, text):
         with io.BytesIO(text) as sink:
             return integration.counted(sink)
 
-    def test_added_summary_at_the_end_of_a_large_output_is_read_and_one_far_before_it_is_not(self):
+    def test_control_file_is_counted_as_the_same_text_held_whole_would_be(self):
+        for text in self.SAMPLES:
+            with self.subTest(text=text[:40]):
+                self.assertEqual(self.read(text), integration.executed(text))
+
+    def test_regression_summary_is_read_however_much_comes_before_or_after_it(self):
         noise = b"x" * 79 + b"\n"
         self.assertEqual(self.read(noise * 100000 + b"Ran 4 tests in 0.1s\n\nOK\n"), 4)
-        self.assertEqual(self.read(b"Ran 4 tests in 0.1s\n" + noise * 100), 4)
-        self.assertIsNone(self.read(b"Ran 4 tests in 0.1s\n" + noise * 100000))
-        self.assertEqual(self.read(b"Ran 0 tests in 0.1s\n"), 0)
-        self.assertIsNone(self.read(b""))
+        self.assertEqual(self.read(b"Ran 0 tests in 0.1s\n" + noise * 100000), 0)
+        self.assertEqual(self.read(b"Ran 4 tests in 0.1s\n" + noise * 100000), 4)
+        self.assertIsNone(self.read(noise * 100000))
 
-    def test_added_loud_check_with_its_summary_near_the_end_is_counted_over_mcp(self):
+    def test_regression_run_of_nothing_is_refused_over_mcp_with_much_output_after_the_summary(self):
+        """More after the summary than any end of the output that might be read alone."""
         self.call("setup", repo="local", checks=[], test=PYTHON)
         self.call("start", task=SOLO)
         Path(EDIT[SOLO]).write_text("1\n")
-        with saying(COUNT=6, LOUD=20000, AFTER=50):
-            self.call("test", task=SOLO)
+        with saying(COUNT=0, LOUD=2000, AFTER=3000):
+            self.assertIn(ZERO, self.refused("test", task=SOLO))
         record = sorted(Path(".git/awr-claude", SOLO).glob("[0-9]*.json"))[-1]
-        self.assertEqual(json.loads(record.read_text(encoding="utf-8"))["local"]["tests"], 6)
+        kept = json.loads(record.read_text(encoding="utf-8"))
+        self.assertEqual((kept["phase"], kept["local"]["tests"]), ("LOCAL_FAILED", 0))
+
+    def test_regression_combined_run_of_nothing_fails_with_much_output_after_the_summary(self):
+        launch.Lanes.begin(self, test=PYTHON)
+        self.call("batch_test")
+        for task in PAIR:
+            self.call("commit", task=task, kind="candidate", files=[EDIT[task]])
+        with saying(COUNT_integration=0, AFTER=3000):
+            result = self.call("batch_integrate")
+        self.assertEqual((result["status"], result["exit_code"], result["tests"]), ("TEST_FAILED", 0, 0))
