@@ -8,7 +8,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import integration
 from integration import executed, integrate, publish
+from test_short_path import link, short_name
 
 
 def git(*args):
@@ -164,6 +166,85 @@ class Integration(unittest.TestCase):
             r = integrate(self.base, bad, ["python"], {"GIT_DIR": "bad"})
             self.assertEqual(r["status"], "BLOCKED")
             self.assertIsNone(r["exit_code"])
+
+
+class LongTemporaryFolder(Integration):
+    """The disposable repository is made in the temporary folder, and on Windows a path of 260 or
+    more is refused. Nothing is skipped elsewhere: there every length passes."""
+    def at(self, folder):
+        with patch("integration.tempfile.gettempdir", return_value=str(folder)):
+            receipt = integrate(self.base, self.pair, ["python", "-B", "-c", "print('Ran 2 tests in 0.1s')"], {})
+        self.assertEqual(list(Path(folder).iterdir()), [], "the disposable repository is gone")
+        return receipt
+
+    def folder(self, length):
+        """A folder whose own path is exactly this long."""
+        fill = length - len(str(self.parent)) - 1
+        self.assertGreater(fill, 0, "the test's own folder is already longer than that")
+        made = self.parent / ("t" * fill)
+        made.mkdir(exist_ok=True)
+        self.assertEqual(len(str(made)), length)
+        return made
+
+    def test_regression_folder_that_failed_at_the_earlier_name_length_passes(self):
+        """170 characters failed with the folder named awr-integration-<8>: the pack's path came to 264."""
+        for length in (170, integration.WINDOWS_PATH - integration.added()):
+            with self.subTest(length=length):
+                r = self.at(self.folder(length))
+                self.assertEqual((r["status"], r["tests"]), ("PASS", 2), r)
+
+    def test_added_folder_past_the_limit_is_blocked_with_the_length_as_the_likely_reason(self):
+        """Past the limit the step either works, where the system allows long paths, or the reason says why.
+        It is never blocked with no word of the path."""
+        for length in (integration.WINDOWS_PATH - integration.added() + 1, 200, 235):
+            with self.subTest(length=length):
+                r = self.at(self.folder(length))
+                if r["status"] != "PASS":
+                    self.assertEqual((r["status"], r["exit_code"]), ("BLOCKED", None), r)
+                    self.assertIn("Windows의 경로 한도(260자)를 넘었을 수 있습니다", r["reason"])
+                    self.assertIn("TEMP와 TMP를 더 짧은 경로로", r["reason"])
+                self.assertEqual(os.name == "nt" or r["status"] == "PASS", True, r)
+
+    def test_added_failure_that_the_length_cannot_explain_says_nothing_of_it(self):
+        r = self.at(self.folder(len(str(self.parent)) + 2))
+        self.assertEqual(r["status"], "PASS", r)
+        self.base = "d" * len(self.base)
+        r = self.at(self.folder(len(str(self.parent)) + 2))
+        self.assertEqual(r["status"], "BLOCKED", r)
+        self.assertNotIn("경로 한도", r["reason"])
+
+    def test_control_short_spelling_of_a_long_folder_is_no_way_around_and_the_reason_counts_the_real_name(self):
+        """An 8.3 name or a link to a long folder does not help: Git follows it to the real name.
+        So the length in the reason is the real one, which is the one a person has to shorten."""
+        long = self.folder(210)
+        for short in filter(None, (short_name(long), self.parent / "s")):
+            if not Path(short).exists():
+                link(long, short)
+                self.addCleanup(os.rmdir if os.name == "nt" else os.unlink, str(short))
+            with self.subTest(short=str(short)):
+                self.assertLess(len(str(short)), 100)
+                r = self.at(short)
+                if r["status"] != "PASS":
+                    self.assertEqual(r["status"], "BLOCKED", r)
+                    self.assertIn(f"임시 저장소의 경로가 {210 + len(os.sep + integration.PREFIX) + 8}자", r["reason"])
+                self.assertEqual(os.name == "nt" or r["status"] == "PASS", True, r)
+
+    def test_control_temporary_folder_inside_the_repository_is_refused_under_any_spelling(self):
+        inside = self.repo / "tmp"
+        inside.mkdir()
+        alias = self.parent / "i"
+        link(inside, alias)
+        self.addCleanup(os.rmdir if os.name == "nt" else os.unlink, str(alias))
+        for place in (inside, alias, self.repo):
+            with self.subTest(place=place), patch("integration.tempfile.gettempdir", return_value=str(place)):
+                r = integrate(self.base, self.pair, ["python", "-B", "-c", "pass"], {})
+                self.assertEqual(r["status"], "BLOCKED", r)
+                self.assertIn("임시 디렉터리가 작업 저장소 안에 있습니다", r["reason"])
+        inside.rmdir()
+
+
+for inherited in [name for name in dir(Integration) if name.startswith("test_")]:
+    setattr(LongTemporaryFolder, inherited, None)  # The repository of that class, not its tests a second time.
 
 
 if __name__ == "__main__":

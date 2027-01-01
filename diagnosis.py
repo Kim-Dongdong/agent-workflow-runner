@@ -18,14 +18,16 @@ from pathlib import Path
 
 import approval
 import assessment
+import integration
 import programs
 import provider
 import settings
 
 OK, WARN, FAIL, INFO, SKIP = "ok", "warn", "fail", "info", "skip"
-# Integration makes a repository in the temporary folder. Git then writes a pack there under a name
-# about 94 characters longer than the folder's own, and Windows refuses a path past 260.
-TEMP_LIMIT, TEMP_CLOSE = 260 - 94, 150
+# Integration makes a repository in the temporary folder, and Git writes a pack there. Windows refuses
+# the pack's path when it is too long. How much longer than the folder it is, integration knows.
+TEMP_LIMIT = integration.WINDOWS_PATH - integration.added()
+TEMP_CLOSE = TEMP_LIMIT - 20
 SESSION = ("AWR 서버는 세션을 시작할 때의 PATH와 환경 변수를 씁니다. 도구를 새로 설치했거나 PATH를 고쳤다면 "
            "세션을 다시 시작해야 반영됩니다. 이미 PATH에 있는 폴더에 파일을 놓은 것은 대개 바로 반영됩니다. "
            "다만 이 세션이 찾아 둔 도구가 사라진 뒤에는 다른 위치의 것을 다시 찾지 않으므로 세션을 다시 시작하세요.")
@@ -228,7 +230,8 @@ def _temp(inside):
         return _item("temp", "임시 폴더", OK, detail)
     if longest <= TEMP_LIMIT:
         return _item("temp", "임시 폴더", WARN, detail,
-                     f"통합 검증은 이 폴더 아래에 저장소를 만듭니다. {TEMP_LIMIT}자를 넘으면 실패합니다. 더 짧은 경로를 권합니다.")
+                     f"통합 검증은 이 폴더 아래에 저장소를 만듭니다. {TEMP_LIMIT}자를 넘으면 실패합니다. 더 짧은 경로를 권합니다. "
+                     "저장소의 파일 경로가 깊으면 그보다 짧아도 실패할 수 있습니다.")
     return _item("temp", "임시 폴더", FAIL, detail,
                  "경로가 길어 통합 검증이 실패합니다. TEMP와 TMP를 짧은 경로로 바꾼 뒤 세션을 다시 시작하세요.")
 
