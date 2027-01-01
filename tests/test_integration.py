@@ -147,9 +147,9 @@ class Integration(unittest.TestCase):
     def test_a_run_of_zero_tests_does_not_pass_a_feature_wave(self):
         r = self.check("print('Ran 0 tests in 0.000s')", feature=True)
         self.assertEqual((r["status"], r["exit_code"], r["tests"]), ("TEST_FAILED", 0, 0), r)
-        earlier = self.check("print('Ran 0 tests in 0.000s')")
-        self.assertEqual(earlier["status"], "PASS")
-        self.assertNotIn("tests", earlier)
+        pair = self.check("print('Ran 0 tests in 0.000s')")  # The same rule for a pair that is not a Feature.
+        self.assertEqual((pair["status"], pair["exit_code"], pair["tests"]), ("TEST_FAILED", 0, 0), pair)
+        self.assertEqual(self.check("print('ok')")["tests"], None)
         for text, count in ((b"Ran 12 tests in 0.3s\n\nOK", 12), (b"Ran 1 test in 0.0s", 1),
                             (b"===== 3 passed, 1 skipped in 0.12s =====", 3),
                             (b"============ no tests ran in 0.01s ============", 0),
