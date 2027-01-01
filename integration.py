@@ -62,6 +62,24 @@ def executed(output: bytes):
     return None
 
 
+PIECE = 8192  # A summary is a short line. A longer line is read in pieces of this size.
+
+
+def counted(sink):
+    """executed() of everything in a file the check wrote to, held one line at a time: however much
+    was printed and wherever in it the summary is, the answer is the same and the memory is small."""
+    sink.seek(0)
+    last = [None] * len(COUNTERS)
+    for line in iter(lambda: sink.readline(PIECE), b""):
+        if b"est" not in line and b"passed" not in line:  # Every summary this reads has one of the two.
+            continue
+        for at, pattern in enumerate(COUNTERS):
+            found = re.findall(pattern, line)
+            if found:
+                last[at] = int(found[-1] or 0)
+    return next((count for count in last if count is not None), None)
+
+
 def _copy_objects(source, repo, commits):
     # No remote, alternate object store, source worktree registration or hardlinks.
     # Stream via a temporary file so large repositories do not fill Python memory.
@@ -151,20 +169,22 @@ def integrate(base_sha: str, candidates: dict, test: list, env: dict, feature=Fa
             # Looked up as the check itself will run: in the combined tree, with the check's own PATH.
             argv = check_runner.resolve(list(test), cwd=repo, env=run_env, avoid=[source])
             started = time.monotonic()
-            # Output never reaches the caller. A Feature run keeps it only to read the test count.
-            with tempfile.TemporaryFile(dir=str(temp_root)) if feature else open(os.devnull, "wb") as sink:
+            # Output never reaches the caller. It is kept only to read the test count.
+            try:
+                kept = tempfile.TemporaryFile(dir=str(temp_root))
+            except OSError:  # Known not to have run, and said as that.
+                raise check_runner.NotStarted("prepare", test[0], "output") from None
+            with kept as sink:
                 process = check_runner.spawn(argv, test[0], cwd=repo, env=run_env, stdin=subprocess.DEVNULL,
                                              stdout=sink, stderr=subprocess.STDOUT)
                 code = check_runner.wait(process)
-                if feature:
-                    sink.seek(0)
-                    report["tests"] = executed(sink.read())
+                report["tests"] = counted(sink)
             report.update(exit_code=code, elapsed_seconds=round(time.monotonic() - started, 3))
             _check_snapshot(repo, snapshot)
             if code:
                 report.update(status="TEST_FAILED", reason="두 후보를 합친 상태에서 검사가 실패했습니다."
                               if not feature else "모든 후보를 합친 상태에서 검사가 실패했습니다.")
-            elif report.get("tests") == 0:
+            elif report["tests"] == 0:  # Known to have run nothing. An unknown count stays unknown.
                 report.update(status="TEST_FAILED", reason="통합 검사가 0건 실행됐습니다. 통과로 인정하지 않습니다.")
             else:
                 report.update(status="PASS", reason="임시 통합 트리에서 지정한 검사가 통과했습니다.")

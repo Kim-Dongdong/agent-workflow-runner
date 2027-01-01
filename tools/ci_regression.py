@@ -57,7 +57,8 @@ WEIGHTS = {
     "test_check_launch.py": 290, "test_check_runner.py": 1, "test_programs.py": 2,
     "test_settings.py": 75,
     "test_settings_tool.py": 90,
-    "test_diagnosis.py": 12,
+    "test_diagnosis.py": 40,
+    "test_check_count.py": 80,
 }
 WEIGHT = 30  # For a file that is not listed above, such as a new one.
 

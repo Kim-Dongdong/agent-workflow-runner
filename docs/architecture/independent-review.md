@@ -88,7 +88,7 @@ Codex에는 `{"anchors": ..., "data": ...}` 한 객체를 보낸다.
 | `data.ids` | 없음 | `TASK-ID/AC-NN` 형식의 전체 인수 기준 ID 목록 |
 | `data.base_sha` | 작업의 기준 커밋 | Feature의 최초 기준 커밋 |
 | `data.diff` | 기준 커밋부터 후보까지의 diff | 최초 기준부터 Feature 후보까지의 전체 diff |
-| `data.local` | 검사 명령, 종료 코드 0, 검사 환경 변수(`test_env`) | 검사 명령, 마지막 통합 검사의 종료 코드와 실행 건수, `phase: "integration"` |
+| `data.local` | 검사 명령, 종료 코드 0, 실행 건수(`tests`, 읽지 못하면 `null`), 검사 환경 변수(`test_env`) | 검사 명령, 마지막 통합 검사의 종료 코드와 실행 건수, `phase: "integration"` |
 | `data.ci` | 필수 CI 조회 결과 | 같음 |
 | `anchors.candidate_sha` | 후보 커밋 SHA | Feature 후보(tip) SHA |
 | `anchors.criteria_hash` | 기준 문서의 SHA-256 | Task별 기준 문서 묶음의 SHA-256 |

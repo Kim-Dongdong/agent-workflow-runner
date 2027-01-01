@@ -1,5 +1,6 @@
 """Developer-side Git checks for the AWR Claude Code plugin. No server or auto-retry."""
 import argparse
+import codecs
 import hashlib
 import os
 import re
@@ -18,7 +19,7 @@ import settings
 import approval
 from approval import form
 from assessment import command, digest, encoded, evaluate, parse, reject_sensitive, validate
-from integration import executed
+from integration import counted
 from provider import adapter_spec, verify
 
 ALWAYS_LOCKED = (".github/", ".claude/", ".codex/", ".git/", "docs/awr/", "AGENTS.md",
@@ -189,8 +190,38 @@ def registered_root(batch):
     require(False, "병렬 작업을 배정한 작업 폴더를 찾지 못했습니다.")
 
 
-def check_test(profile, quiet=False, count=False, before=None, home=None):
-    """Run the registered check once.
+def _terminal():
+    """This process's output is a terminal that a person is reading."""
+    try:
+        return sys.stdout.isatty() and sys.stderr.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
+def _replay(sink):
+    """Pass on what the check printed, once it has ended, to an output that is no terminal."""
+    sink.seek(0)
+    out, text = getattr(sys.stdout, "buffer", None), codecs.getincrementaldecoder("utf-8")(errors="replace")
+    for chunk in iter(lambda: sink.read(65536), b""):
+        if out is not None:
+            out.write(chunk)
+        else:  # A stream of text only.
+            sys.stdout.write(text.decode(chunk))
+    sys.stdout.flush()
+
+
+def check_test(profile, quiet=False, before=None, home=None):
+    """Run the registered check once. The result says how many tests ran: tests is a number, or None
+    when that is not known. A caller does not pass a run known to be of none.
+
+    The check writes to a file of its own and the count is read from that file, with one exception.
+    quiet: nothing the check prints reaches this process's output, which under MCP is the channel.
+    Not quiet, and this process's output is no terminal (a pipe, a file, a log): what the check
+    printed is passed on once it has ended.
+    The exception is a person at a terminal. The check is then given the terminal itself, exactly as
+    before, and what it prints is theirs to read as it comes. It is not read here, so the count is
+    not known, and that is said. A pipe in between would change what the check sees (no terminal,
+    another encoding) and would wait on any process the check leaves behind.
 
     Everything that can fail without running the check happens first. before() is then called, which
     is where the caller records that the check is under way. NotStarted with stage "prepare" therefore
@@ -200,8 +231,8 @@ def check_test(profile, quiet=False, count=False, before=None, home=None):
     argv = check_runner.resolve(profile["test"], avoid=[home] if home else ())
     env = dict(os.environ, **profile.get("test_env", {}))
     try:
-        # A Feature task keeps the output only long enough to read how many tests ran.
-        sink = tempfile.TemporaryFile() if count else None
+        # The output is kept only long enough to read how many tests ran.
+        sink = tempfile.TemporaryFile() if quiet or not _terminal() else None
     except OSError:
         raise check_runner.NotStarted("prepare", program, "output") from None
     try:
@@ -210,13 +241,14 @@ def check_test(profile, quiet=False, count=False, before=None, home=None):
         print("로컬 검사를 실행합니다.", flush=True)
         start = time.monotonic()
         # Do not let a child process inject output into the MCP stdio channel.
-        output = (subprocess.DEVNULL if quiet else None) if sink is None else sink
-        process = check_runner.spawn(argv, program, stdin=subprocess.DEVNULL, stdout=output,
-                                     stderr=output if sink is None else subprocess.STDOUT, env=env)
+        process = check_runner.spawn(argv, program, stdin=subprocess.DEVNULL, stdout=sink,
+                                     stderr=None if sink is None else subprocess.STDOUT, env=env)
         result = {"exit_code": check_runner.wait(process), "seconds": round(time.monotonic() - start, 2)}
-        if sink is not None:
-            sink.seek(0)
-            result["tests"] = executed(sink.read())
+        result["tests"] = None if sink is None else counted(sink)
+        if sink is None:
+            print("검사 출력을 터미널에 그대로 보냈습니다. 실행 건수는 확인하지 않았습니다.", flush=True)
+        elif not quiet:
+            _replay(sink)
         return result
     finally:
         if sink is not None:
@@ -498,7 +530,8 @@ def run(args, ask=None, *, integration_failure=False, batch=None):
             save("TESTING")
 
         try:
-            result = check_test(profile, quiet=ask is not None, count=bool(state.get("feature")), before=under_way,
+            # A lane's check has no terminal of its own: its process was started with none.
+            result = check_test(profile, quiet=ask is not None or bool(batch), before=under_way,
                                 home=registered_root(batch) if batch else None)
         except check_runner.NotStarted as stop:
             if stop.stage == "spawn":
@@ -587,12 +620,13 @@ def run(args, ask=None, *, integration_failure=False, batch=None):
     reject_sensitive(patch)
     result = check_test(profile, quiet=ask is not None, home=registered_root(batch) if batch else None)
     same_head(sha)
-    if result["exit_code"]:
+    if result["exit_code"] or result["tests"] == 0:  # Known to have run nothing. An unknown count stays unknown.
         save("LOCAL_FAILED", local=result)
-        raise ValueError("현재 후보의 검사가 실패했습니다. Codex 미호출.")
+        raise ValueError("현재 후보의 검사가 실패했습니다. Codex 미호출." if result["exit_code"] else
+                         "현재 후보의 검사가 0건 실행됐습니다. 통과로 인정하지 않습니다. Codex 미호출.")
     proposed = verify(profile, args.pr, sha)
     payload = dict(criteria=state["criteria"], base_sha=state["base_sha"], diff=patch,
-                   local={"argv": profile["test"], "exit_code": 0,
+                   local={"argv": profile["test"], "exit_code": 0, "tests": result["tests"],
                           "test_env": profile.get("test_env", {})}, ci=proposed)
     reject_sensitive(encoded(payload))
     anchors = dict(candidate_sha=sha, criteria_hash=state["criteria_hash"], input_hash=digest(encoded(payload)))
