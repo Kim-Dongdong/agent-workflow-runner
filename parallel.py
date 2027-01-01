@@ -330,6 +330,11 @@ class Batch:
 
         with ThreadPoolExecutor(max_workers=len(self.tasks) if self.data["parallel_tests"] else 1) as pool:
             outcome = dict(zip(ready, pool.map(execute, ready)))
+        # A lane's process had no usable Git, and neither has this one: the file itself is gone. The
+        # records cannot be read without Git, so nothing is said about them. The reason is what is known.
+        require(not (any(code == check_runner.TOOL for code, _ in outcome.values()) and not programs.path("git")),
+                "검사 도중 Git을 쓸 수 없게 됐습니다. 각 작업의 검사가 실행됐는지는 이 요청에서 확인하지 "
+                "못했습니다. " + programs.GIT_GONE)
         status = self.status()
         status["check_exit"] = {t: code for t, (code, _) in outcome.items()}
         notes = {}

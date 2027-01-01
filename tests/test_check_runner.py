@@ -1,5 +1,6 @@
 """Unit tests of the program lookup. New behaviour: none of these reproduces a defect of the code before
-this module existed. The two `test_regression_*` reproduce defects of its own first version.
+this module existed. The `test_regression_*` reproduce defects of its own earlier versions: two of the
+first, and the extended form of a Windows path of the one that was merged.
 
 Real files in a temporary folder. The lookup is given its own PATH, so the machine's tools do not matter.
 """
@@ -77,6 +78,40 @@ class Lookup(unittest.TestCase):
         self.assertTrue((link / FILE).is_file())
         self.missing([TOOL], cwd=self.work, env=self.env(link))
         self.missing([TOOL], cwd=link, env=self.env(self.work))
+
+    def test_regression_folder_written_in_the_extended_form_is_the_same_folder(self):
+        """Windows takes a path with the prefix of the extended form as well. The folder the check runs
+        in, written that way on PATH, was not known for the same folder and its file was taken."""
+        install(self.work, "good")
+        inside = self.work / "tools"
+        inside.mkdir()
+        self.assertEqual(check_runner._same(self.work), check_runner._same(self.alias(self.work)))
+        if WINDOWS:
+            long, unc = "\\\\?\\" + str(self.work), "\\\\?\\UNC\\localhost\\share\\x"
+            self.assertTrue(Path(long, FILE).is_file())
+            self.assertEqual(check_runner._same(long), check_runner._same(self.work))
+            self.assertEqual(check_runner._same(long + "\\tools"), check_runner._same(inside))
+            self.assertEqual(check_runner._same(long.upper()), check_runner._same(self.work))
+            with patch.object(check_runner.os.path, "realpath", side_effect=lambda path: path):
+                self.assertEqual(check_runner._same(unc), "\\\\localhost\\share\\x")  # A share: no drive.
+            self.missing([TOOL], cwd=self.work, env=self.env(long))
+            self.missing([TOOL], cwd=long, env=self.env(self.work))
+            self.missing([TOOL], cwd=self.other, env=self.env(long), avoid=[self.work])
+            install(self.bin, "good")  # An open folder written that way is used as any other.
+            found = resolve([TOOL], cwd=self.work, env=self.env(long, "\\\\?\\" + str(self.bin)))
+            self.assertEqual(check_runner._same(found[0]), check_runner._same(self.bin / FILE))
+
+    def test_added_share_root_is_a_full_path_on_every_python(self):
+        """os.path.isabs answered differently for a share named without a closing separator."""
+        self.assertTrue(check_runner.absolute(str(self.bin)))
+        for entry in ("", ".", "bin", os.path.join("..", "bin")):
+            self.assertFalse(check_runner.absolute(entry), entry)
+        if WINDOWS:
+            for entry in ("\\bin", "/bin", "C:", "C:bin", "C:..\\bin"):
+                self.assertFalse(check_runner.absolute(entry), entry)
+            for entry in ("C:\\bin", "C:/bin", "\\\\server\\share", "\\\\server\\share\\", "\\\\server\\share\\bin",
+                          "//server/share", "\\\\?\\C:\\bin", "\\\\?\\UNC\\server\\share"):
+                self.assertTrue(check_runner.absolute(entry), entry)
 
     def test_control_folder_inside_the_repository_that_is_put_on_path_is_used(self):
         """A virtual environment kept inside the repository works as it did: its folder was named on PATH."""

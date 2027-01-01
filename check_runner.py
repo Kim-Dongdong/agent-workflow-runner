@@ -49,7 +49,8 @@ def _file(path):
     """Whether this is a file. "It is not there" is False. "It cannot be looked at" is an OSError.
 
     Path.is_file() is not used: from Python 3.14 it answers False to every error, and the two differ here.
-    The errors that mean "not there" are the ones it treated so before."""
+    The errors that mean "not there" are the ones it treated so from Python 3.9 to 3.13. Python 3.8
+    raised for a name that no file can have (WinError 123), which is "not there" here."""
     try:
         return stat.S_ISREG(os.stat(path).st_mode)
     except OSError as exc:
@@ -67,13 +68,26 @@ def _runs(path):
 def absolute(entry):
     """Whether a folder is written out in full. On Windows that takes a drive or a share as well: a
     path that only begins at the root means another folder on every drive, and os.path.isabs took it
-    for absolute before Python 3.13."""
-    return bool(entry) and os.path.isabs(entry) and (os.name != "nt" or bool(os.path.splitdrive(entry)[0]))
+    for absolute before Python 3.13. A share named without a closing separator is its own root, which
+    os.path.isabs answered differently from one Python to the next. So it is not asked on Windows."""
+    if os.name != "nt":
+        return bool(entry) and os.path.isabs(entry)
+    drive, rest = os.path.splitdrive(entry)
+    return bool(drive) and (rest[:1] in ("\\", "/") if rest else drive[:2] in ("\\\\", "//"))
 
 
 def _same(path):
-    """One spelling for a folder, whatever link, junction, short name or letter case named it."""
-    return os.path.normcase(os.path.realpath(str(path)))
+    """One spelling for a folder, whatever link, junction, short name or letter case named it.
+
+    On Windows a path may also be written in the extended form, with a prefix that the ordinary form
+    of the same folder does not have. The prefix is taken away."""
+    spelled = os.path.normcase(os.path.realpath(str(path)))
+    if os.name == "nt":
+        if spelled.startswith("\\\\?\\unc\\"):
+            return "\\\\" + spelled[8:]
+        if spelled.startswith("\\\\?\\"):
+            return spelled[4:]
+    return spelled
 
 
 def _error(exc):

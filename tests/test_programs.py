@@ -6,7 +6,8 @@ NoDefaultCurrentDirectoryInExePath is set, so these tests take that variable awa
 
 `test_regression_*` reproduce a defect of the code before the change. Those that start a real program
 failed there on Windows only: other systems never search the current folder. `test_added_*` cover
-behaviour that did not exist before.
+behaviour that did not exist before. Some of those close a gap of an earlier version of this change
+and are named so all the same: they use functions that version did not have, so they cannot run on it.
 
 No test here depends on a git, gh, codex or node that the machine may have, except for the real Git
 that a few of them start on purpose and find before anything is planted.
@@ -139,11 +140,13 @@ class Git(Base):
                         and isinstance(first, ast.List) and first.elts \
                         and isinstance(first.elts[0], ast.Constant) and first.elts[0].value in programs.NAMES:
                     seen += 1
-                    wanted = "git" if first.elts[0].value == "git" else "start"
+                    name = first.elts[0].value
+                    wanted = ("git", []) if name == "git" else ("start", [name])  # start() of that very tool.
                     if not any(k.arg == "executable" and isinstance(k.value, ast.Call)
                                and isinstance(k.value.func, ast.Attribute)
                                and isinstance(k.value.func.value, ast.Name)
-                               and (k.value.func.value.id, k.value.func.attr) == ("programs", wanted)
+                               and (k.value.func.value.id, k.value.func.attr) == ("programs", wanted[0])
+                               and [getattr(a, "value", None) for a in k.value.args] == wanted[1]
                                for k in node.keywords):
                         bare.append(where)
                 if node.func.attr == "which":
@@ -237,6 +240,7 @@ class Lookup(Base):
             self.assertFalse(check_runner.absolute(rooted))
             self.assertFalse(check_runner.absolute(str(self.bin)[:2] + "bin"))
             self.assertTrue(check_runner.absolute("\\\\server\\share\\bin"))
+            self.assertTrue(check_runner.absolute("\\\\server\\share"))
             self.only(rooted)
             self.assertIsNone(programs.path("git"))
             with self.assertRaises(check_runner.NotStarted) as caught:
@@ -247,9 +251,36 @@ class Lookup(Base):
         self.only(self.bin)
         self.assertEqual(programs.path("git"), str(wanted))
 
+    def test_regression_closed_folder_written_in_the_extended_form_stays_closed(self):
+        """The repository and a folder inside it, on PATH with the prefix of the Windows extended form.
+        The real comparison of the two spellings is used: nothing answers for it here."""
+        inside = self.repo / "tools"
+        inside.mkdir()
+        for folder in (self.repo, inside):
+            fake(folder, "git")
+        wanted = fake(self.bin, "git")
+        if not WINDOWS:
+            self.only(self.repo, inside, self.bin)
+            self.assertEqual(programs.path("git"), str(wanted))
+            return
+        long = "\\\\?\\" + str(self.repo)
+        self.assertTrue(Path(long, "git.exe").is_file())
+        for closed in ([], [self.repo]):  # Closed as the current folder, then as the repository AWR began in.
+            with patch.object(programs, "_AVOID", []):
+                if closed:
+                    programs.avoid(long.upper())
+                    os.chdir(self.other)
+                self.only(long, long + "\\tools", long.upper())
+                self.assertIsNone(programs.path("git"))
+                self.only(long, long + "\\tools", "\\\\?\\" + str(self.bin))
+                self.assertEqual(check_runner._same(programs.path("git")), check_runner._same(wanted))
+        with self.assertRaises(ValueError):  # Handed to a lane's process, it is a full path and no file.
+            programs.adopt({programs.HANDED: long + "\\absent.exe"})
+
     def test_added_file_that_leads_into_a_closed_folder_is_not_taken(self):
         """A link in an open folder to a file in the repository. Making a real link needs a right that
-        Windows gives few accounts, so what the link leads to is answered for it here."""
+        Windows gives few accounts, so what the link leads to is answered for it here. That two
+        spellings of one real folder compare equal is what the test above shows."""
         planted, link = fake(self.repo, "git"), fake(self.bin, "git")
         wanted = fake(self.other, "git")
         real = check_runner._same
@@ -378,17 +409,20 @@ class Lane(Base):
             self.assertEqual(programs._FOUND, {})
 
     def test_added_lane_process_without_a_usable_git_ends_before_it_does_anything(self):
-        """The real entry point, started as its parent starts it. It ends with the code that says so."""
-        fake(self.other, "git")
-        for given in (None, str(self.bin / "absent")):
+        """The real entry point, started as its parent starts it. It ends with the code that says so.
+
+        The code tells that nothing usable was handed over. A file that is there and cannot be started
+        is not seen at this point: the first start of Git fails then, as an ordinary error."""
+        planted = fake(self.other, "git")
+        for given in (None, "", str(self.bin / "absent"), str(self.bin)):
             env = dict(os.environ, PATH=str(self.other), PYTHONIOENCODING="utf-8")
-            if given:
+            if given is not None:
                 env[programs.HANDED] = given
             done = subprocess.run([sys.executable, "-B", str(ROOT / "parallel.py"), "0" * 12, "AA-01"],
                                   cwd=self.other, env=env, stdin=subprocess.DEVNULL, capture_output=True,
                                   timeout=120)
             self.assertEqual((done.returncode, done.stdout, done.stderr), (check_runner.TOOL, b"", b""))
-        self.assertEqual(sorted(p.name for p in self.other.iterdir()), [fake(self.other, "git").name])
+        self.assertEqual(sorted(p.name for p in self.other.iterdir()), [planted.name])
         self.assertNotIn(check_runner.TOOL, {0, 1, 2, check_runner.OUTPUT, *check_runner.EXIT.values()})
 
 
@@ -441,21 +475,23 @@ class Others(Base):
 
         The codex is one made here and the only one on PATH, and no `node` is on it, so the code before
         the change finds the same file and the machine's own tools take no part."""
-        marker = self.repo / "planted-ran.txt"
+        marker, began = self.repo / "planted-ran.txt", self.bin / "codex-began.txt"
         if WINDOWS:
-            (self.bin / "codex.cmd").write_text("@node %*\r\n")
+            (self.bin / "codex.cmd").write_text('@echo began> "%~dp0codex-began.txt"\r\n@node %*\r\n')
             (self.repo / "node.cmd").write_text('@echo ran> "%~dp0planted-ran.txt"\r\n')
         else:
             script = self.bin / "codex"
-            script.write_text('#!/bin/sh\nnode "$@"\n')
+            script.write_text('#!/bin/sh\necho began > "$(dirname "$0")/codex-began.txt"\nnode "$@"\n')
             script.chmod(0o755)
             planted = self.repo / "node"
             planted.write_text('#!/bin/sh\necho ran > "$(dirname "$0")/planted-ran.txt"\n')
             planted.chmod(0o755)
         self.only(self.bin)
         os.environ["PATHEXT"] = ".COM;.EXE;.BAT;.CMD"
-        with self.assertRaises(ValueError):  # No `node` answers, so this is not a Codex that can be used.
+        with self.assertRaises(ValueError) as caught:  # No `node` answers: not a Codex that can be used.
             assessment.command()
+        self.assertIn("exec 옵션", str(caught.exception))
+        self.assertTrue(began.exists())  # The codex made here did start.
         self.assertFalse(marker.exists())
         self.assertEqual(os.path.normcase(programs._FOUND["codex"]),
                          os.path.normcase(str(self.bin / ("codex.cmd" if WINDOWS else "codex"))))

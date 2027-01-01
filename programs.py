@@ -74,7 +74,8 @@ def handover(env):
 def adopt(env):
     """Take the Git the starting process uses. Only the entry point of such a process calls this.
 
-    That process never searches for Git: without a usable one handed to it, it does not go on."""
+    That process never searches for Git: handed none, or a path that is not a full one or not a file,
+    it does not go on. Whether the file can be started is only known when Git is first started."""
     given = env.pop(HANDED, None)
     if not (given and check_runner.absolute(given) and _usable(given)):
         raise ValueError(GIT_GONE)
