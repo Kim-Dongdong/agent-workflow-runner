@@ -74,7 +74,7 @@ class RemotePlanForm(Base):
         for part in ("검사 명령", "커밋 규칙", "상한"):
             self.assertNotIn(part, later)
         fixed = form.split("이 Feature에서 바꿀 수 없는 것")[1].split("\n\n")[0]
-        for part in ("검사 명령", "커밋 규칙", "동시 구현 상한", "새로 계획할 때", "새 계획에서도 같습니다"):
+        for part in ("검사 명령", "커밋 규칙", "동시 구현 상한", "새로 계획할 때", "설정 변경을 승인받아야 바뀝니다"):
             self.assertIn(part, fixed)
         self.assertIn("원래 브랜치·원격 브랜치로의 병합", form.split("하지 않는 것")[1].split("\n\n")[0])
 

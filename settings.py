@@ -8,12 +8,14 @@ Nothing here asks a person or takes the lock. The caller holds the lock of the w
 plan, and calls begin() only after the approval.
 """
 import contextlib
+import json
 import os
 import re
 import secrets
 import time
 from datetime import datetime, timezone
 
+import check_runner
 from assessment import digest, encoded, parse
 
 FOLDER = "changes"
@@ -28,6 +30,9 @@ UNFINISHED = ("설정 변경이 끝나지 않았습니다. 그 변경을 이어�
 UNCLEAR = "설정 변경 기록을 판별할 수 없습니다. 자동으로 고르지 않습니다. 기록을 지우거나 고치지 말고 확인하세요: "
 NOTHING = "적용된 것이 없는 변경입니다. 무효로 하고 다시 요청하세요."
 WAITING = ("TESTING", "REVIEWING")
+SHELLS = ("bash", "sh", "zsh", "cmd", "powershell", "pwsh", "wscript", "cscript")
+LABELS = dict(repo="저장소", required="필수 CI", test="검사 명령", adapter="CI 어댑터",
+              feature_limit="Feature 동시 구현 상한")
 
 
 def require(ok, why):
@@ -40,6 +45,104 @@ def number(profile):
     value = profile.get(KEY, 0)
     require(type(value) is int and value >= 0, "설정 회차가 올바르지 않습니다.")
     return value
+
+
+def direct(test):
+    """The conversation path registers a program to run, never a shell that would run a line of text."""
+    require(test and test[0].lower().split(".")[0] not in SHELLS, "직접 실행할 테스트 도구와 인수만 등록하세요.")
+
+
+def rules(repo, checks, test, adapter, limit):
+    """What settings may hold. The first registration and every change ask the same questions.
+
+    adapter is only asked whether there is one: the file it names is pinned by the caller."""
+    local = repo == "local"
+    require(local or re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", repo)
+            and not set(repo.split("/")) & {"..", "."}, "예시는 owner/repo 또는 local입니다.")
+    require((local and not adapter and not checks) or
+            (not local and checks and (adapter or repo.count("/") == 1)),
+            "local은 CI를 사용하지 않습니다. 원격 저장소는 --check를 지정하세요.")
+    require(test and all(n.strip() == n and n for n in checks)
+            and len(set(checks)) == len(checks), "검사 이름과 로컬 검사 명령을 확인하세요.")
+    require(all(re.fullmatch(r"[\w.\\/:@=,+-]+", a) for a in test),
+            "로컬 검사에는 공백·셸 기호·비밀값 없이 실행 파일과 인수만 따로 지정하세요.")
+    if limit is not None:  # Only lowers the cap for new Features. Absent means the default of three.
+        require(type(limit) is int and 1 <= limit <= 3, "동시 구현 상한은 1, 2, 3 중 하나입니다.")
+
+
+def _quoted(name):
+    """A name as a form can show it with nothing lost: two names that differ never read the same.
+
+    In quotes, so that one name with a comma in it is not read as two. The form joins every run of
+    white space into one space, and some characters cannot be seen at all. So any white space but a
+    plain space, and any character that does not print, is written as its number, and each space of
+    a run of spaces as a sign. The sign itself, were it in a name, is written as its number too."""
+    def shown(c):
+        if c == " " or (c.isprintable() and not c.isspace() and c != "\u2420"):
+            return c
+        return f"\\u{ord(c):04x}" if ord(c) < 0x10000 else f"\\U{ord(c):08x}"
+    text = "".join(map(shown, json.dumps(str(name), ensure_ascii=False)))
+    return re.sub(r" {2,}", lambda run: "\u2420" * len(run.group()), text)
+
+
+def _said(key, value):
+    if value is None:
+        return "3건 (기본값)" if key == "feature_limit" else "없음"
+    if key == "test" and isinstance(value, list):
+        return " ".join(map(str, value)) or "없음"
+    if key == "required" and isinstance(value, list):
+        return ", ".join(map(_quoted, value)) or "없음"
+    if key == "adapter" and isinstance(value, dict):
+        return f"{value.get('path')} · {str(value.get('sha256'))[:12]}"
+    return f"{value}건" if key == "feature_limit" else str(value)
+
+
+def differences(before, after):
+    """The settings that differ, as [label, before, after]. The revision is the procedure's own."""
+    keys = [*LABELS, *sorted((set(before) | set(after)) - set(LABELS))]
+    return [[LABELS.get(key, key), _said(key, before.get(key)), _said(key, after.get(key))]
+            for key in keys if key != KEY and before.get(key) != after.get(key)]
+
+
+def found(test):
+    """(whether the program of this check can be started from here now, where it is or why not)."""
+    try:
+        return True, str(check_runner.resolve(list(test))[0])
+    except check_runner.NotStarted as stop:
+        return False, check_runner.describe(stop.record())
+    except (OSError, ValueError, TypeError, IndexError):
+        return False, "검사 실행 파일을 확인하지 못했습니다."
+
+
+def held(root, plan):
+    """While a task waits at READY, a change may not lessen what checks it.
+
+    Such a task was given leave to go on under the settings it saw, and one that waits after a failed
+    check must still meet the check that failed. The repository, the CI adapter and the required
+    checks therefore stay, but for checks that are added. The check command may be corrected only
+    when the old one never started: no waiting task has a result of a check from it, and either its
+    program cannot be found now or every waiting task's record says why it was not started. That the
+    program is gone now does not undo a check that once ran. That the old one did not start says nothing of how strict the new
+    one is. A person reads that on the form."""
+    if not plan["tasks"]:
+        return
+    before, after = plan["before"], plan["after"]
+    why = "허가를 받고 기다리는 작업이 있습니다(" + ", ".join(row["task"] for row in plan["tasks"]) + "). "
+    later = " 그 작업들을 끝내거나 검사를 실행한 뒤에 요청하세요."
+    require(after.get("repo") == before.get("repo") and after.get("adapter") == before.get("adapter"),
+            why + "저장소와 CI 어댑터는 바꿀 수 없습니다." + later)
+    require(set(before.get("required") or []) <= set(after.get("required") or []),
+            why + "필수 CI는 더할 수만 있습니다." + later)
+    if after.get("test") == before.get("test"):
+        return
+    only = "검사 명령은 기존 명령이 시작되지 못한 경우에만 고칠 수 있습니다."
+    past = {row["task"]: _history(root / row["task"]) for row in plan["tasks"]}
+    # A result that this command once gave a waiting task stands, wherever its program is now.
+    ran = [task for task, rows in past.items()
+           if any("local" in r and (r.get("profile") or {}).get("test") == before.get("test") for r in rows)]
+    require(not ran, why + only + " 이 명령으로 이미 검사 결과를 받은 작업이 있습니다(" + ", ".join(ran) + ")." + later)
+    if found(before.get("test") or [])[0]:
+        require(all("launch" in rows[-1] for rows in past.values()), why + only + later)
 
 
 def _move(source, target):
@@ -410,9 +513,31 @@ def report(root):
     if intent is None:
         return None
     where, rows = stage(root, intent)
-    return dict(_told(intent, where, [r["task"] for r in rows if r["state"] == "moved"],
+    told = dict(_told(intent, where, [r["task"] for r in rows if r["state"] == "moved"],
                       [r["task"] for r in rows if r["state"] == "old"]),
                 conflict=[r["task"] for r in rows if r["state"] == "conflict"])
+    if where == "conflict":  # Also when no task is named: the settings file itself is neither value.
+        told["reason"] = _stuck(intent, rows)
+    return told
+
+
+def settled(root, attempt, action):
+    """Answer a request about a change that is not the one waiting to be finished. Nothing is written.
+
+    The result of one already complete for 'resume', and of one already set aside for 'void'. Any
+    other is refused, and so is one whose records cannot be told apart."""
+    intent = pending(root)
+    if intent is not None and intent["attempt"] == attempt:
+        where, rows = stage(root, intent)
+        require(where != "conflict", _stuck(intent, rows))
+        require(False, "변경의 상태가 확인하는 사이에 달라졌습니다. 다시 요청하세요.")
+    known = _named(root, attempt)
+    if action == "resume":
+        require(known and ".done" in known[1], "이어서 적용할 변경이 아닙니다. 무효가 됐거나 없는 변경입니다.")
+        finished = _intent(root, known[0], attempt)
+        return _told(finished, "done", [t["task"] for t in finished["tasks"]])
+    require(known and ".void" in known[1], "무효로 할 변경이 아닙니다. 끝났거나 없는 변경입니다.")
+    return dict(attempt=attempt, revision=known[0], stage="void")
 
 
 def resume(root, attempt):

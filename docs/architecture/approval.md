@@ -8,7 +8,7 @@
 
 승인은 MCP 서버가 클라이언트(Claude Code)에 보내는 확인 양식에 대한 응답으로만 성립한다. 도구 인자, 채팅 문장, Agent의 판단은 승인을 대신하지 못한다. 이 원칙은 세 곳에서 강제된다.
 
-- 37개 도구의 입력 스키마는 모두 `additionalProperties: false`이고 승인을 뜻하는 속성이 없다. `manager.dispatch`는 스키마에 없는 인자가 하나라도 있으면 "승인이나 임의 경로를 인자로 넘길 수 없습니다"라며 거절한다. `tests/test_workflow.py`는 `approved: true`를 덧붙인 `awr_fix` 호출이 거절되는 것을 확인한다.
+- 38개 도구의 입력 스키마는 모두 `additionalProperties: false`이고 승인을 뜻하는 속성이 없다. `manager.dispatch`는 스키마에 없는 인자가 하나라도 있으면 "승인이나 임의 경로를 인자로 넘길 수 없습니다"라며 거절한다. `tests/test_workflow.py`는 `approved: true`를 덧붙인 `awr_fix` 호출이 거절되는 것을 확인한다.
 - 승인 여부를 돌려주는 `ask` 함수는 전송 계층(`mcp_wire.serve`)이 만들어 `dispatch(name, arguments, ask)`의 셋째 인자로 넘긴다. 도구 인자에서 만들어지는 값이 아니다.
 - 각 작업 모듈은 `ask(...)`가 정확히 `True`를 돌려준 경우에만 다음 줄로 넘어간다(`require(ask(prompt) is True, ...)`).
 
@@ -19,6 +19,7 @@
 | 도구 | 양식 첫 줄의 작업 종류 | 승인하는 내용 | `ask` 호출 위치 |
 |---|---|---|---|
 | `awr_setup` | 프로젝트 초기 설정 | 로컬 검사 명령, 필수 CI 이름, 저장소 유형 등록 | `awr.py` `run` (setup) |
+| `awr_settings` | 프로젝트 설정 변경 / 이어서 적용 / 무효 처리 | 등록한 설정의 변경과 `READY` 작업의 이전, 또는 끊긴 변경의 나머지 적용이나 무효 기록 | `awr.py` `approved` (`change`, `recover`) |
 | `awr_criteria` | 기준 검토 | 구현 전 공개 초안 전문을 Codex로 전송 | `manager.py` `public_review` |
 | `awr_start` | 구현 시작 | 기준 커밋에서 구현 한 건과 로컬 검사 1회 | `awr.py` `run` (start) |
 | `awr_fix` | 수정 허가 | 재현한 결함 한 건의 수정과 로컬 재검사 1회 (작업당 최대 3회) | `awr.py` `run` (fix) |
@@ -269,6 +270,6 @@ Feature의 자동 단계(기준 커밋, 묶음 배정, 자동 커밋, 통합)는
 - **평문 파일이며 서명이나 변조 방지가 없다.** 두 감사 파일과 상태 기록은 Git 관리 폴더 안의 일반 파일이다. 같은 사용자 권한으로 실행되는 프로세스(Agent의 셸 도구 포함)가 줄을 추가·수정·삭제하는 것을 막지 못한다. `Feature.authorize`의 승인 기록 확인도 이 파일을 읽을 뿐이므로 같은 한계를 갖는다.
 - **승인 ID가 없는 계획은 감사 로그와 대조하지 않는다.** `Feature.authorize`는 계획 기록의 `approval`이 비어 있으면 로그 확인을 건너뛴다. 실제 MCP 서버를 거치면 요청 ID가 항상 기록되지만, 계획 파일 자체가 평문이므로 이 대조는 실수 방지 장치이지 위조 방지 장치가 아니다.
 - **화면 표시는 클라이언트에 달려 있다.** 서버는 본문을 보낼 뿐, 클라이언트가 몇 줄을 보여 주는지, 상세를 펼칠 수 있는지 통제하지 못한다. 외부 전송 승인의 상세(전송 자료 전문)를 화면에서 확인할 수 없으면 승인 전에 기준 문서와 `git diff`를 직접 확인하거나 거절해야 한다.
-- **CLI 직접 실행 경로는 감사 로그를 남기지 않는다.** `awr.py`를 터미널에서 직접 실행하면 양식 대신 확인 문구를 입력받는다. 이 경로는 대화형 터미널이 아니거나 `CLAUDECODE`, `CODEX_THREAD_ID`, `CI` 환경 변수가 있으면 거절하며, `approvals.jsonl`에는 아무것도 쓰지 않는다.
+- **CLI 직접 실행 경로는 설정 변경 말고는 감사 로그를 남기지 않는다.** 설정 변경(`awr.py settings`)만 요청과 응답을 `channel: terminal`로 남긴다([ADR-015](../adr/ADR-015-approved-settings-change.md)). 나머지는 다음과 같다. `awr.py`를 터미널에서 직접 실행하면 양식 대신 확인 문구를 입력받는다. 이 경로는 대화형 터미널이 아니거나 `CLAUDECODE`, `CODEX_THREAD_ID`, `CI` 환경 변수가 있으면 거절하며, `approvals.jsonl`에는 아무것도 쓰지 않는다.
 
 이 문서의 동작은 모의 MCP 클라이언트와 임시 Git 저장소를 쓰는 오프라인 시험으로 확인한 것이다. 실제 Claude Code 화면에서 후보 커밋이 만들어졌는데 개발자가 승인창을 보지 못했다고 보고한 사례가 있고, 그 원인은 확정되지 않았다. 그 뒤 같은 종류의 요청에서 승인창 두 개가 각각 표시됐다는 개발자 제공 관찰이 한 번 있었다([검증 현황](../testing/verification-status.md) 3.5절). 이 관찰은 앞선 사례의 원인을 밝히지 않으며 당시의 실패 판정은 그대로다. 감사 기록은 이 조사에서 드러난 "승인 요청과 응답이 어디에도 남지 않는다"는 결함을 보완하려고 추가됐다. 조사 내용과 현재 판정은 [approval-investigation.md](../engineering/approval-investigation.md)에 있다.

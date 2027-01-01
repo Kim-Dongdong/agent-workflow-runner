@@ -36,14 +36,14 @@ Skill 두 개(`skills/plan`, `skills/work`)는 초기 버전의 수동 실행 �
 
 | 모듈 | 책임 |
 |---|---|
-| `manager.py` | 도구 37개의 스키마와 입력 검증, 요청 분배, 저장소 단위 잠금 |
+| `manager.py` | 도구 38개의 스키마와 입력 검증, 요청 분배, 저장소 단위 잠금 |
 | `mcp_wire.py` | MCP 프로토콜, Elicitation 요청과 응답 판정 |
 | `approval.py` | 승인 양식의 머리말 구성, 승인·자동 실행 감사 기록 |
 | `awr.py` | 저장소 설정, 단독 작업의 상태 기계, 기준 문서 해석, 범위 검사 |
 | `dependencies.py` | 선언 기반 의존성·충돌 계산, 실행 묶음 계산 |
 | `parallel.py` | 두 기능 병렬 배정, Feature 묶음(Task 1~3건)의 배정, worktree와 작업 키 관리 |
 | `locks.py` | 저장소 단위 잠금. 대화 경로와 터미널 경로가 진입점에서 한 번 잡는다 |
-| `settings.py` | 등록한 설정의 변경 절차: 회차, 의도·완료 기록, 중단 뒤의 판별과 이어서 적용. 이 절차를 부르는 도구는 아직 없다 |
+| `settings.py` | 등록한 설정의 변경 절차: 회차, 의도·완료 기록, 중단 뒤의 판별과 이어서 적용, 등록과 변경이 함께 쓰는 값의 규칙, `READY` 작업이 있을 때 검증을 줄이는 변경의 거절. `awr_settings`와 `awr.py settings`가 부른다 |
 | `lane_files.py` | 병렬 작업자의 파일 읽기·쓰기 대리와 경로·내용 제한 |
 | `feature.py` | Feature 방식: 계획, 배정, 자동 커밋, 통합, 최종 승인 |
 | `feature_view.py` | 진행 중이거나 종료된 Feature의 읽기 전용 조회 |
@@ -58,7 +58,7 @@ Skill 두 개(`skills/plan`, `skills/work`)는 초기 버전의 수동 실행 �
 | 구분 | 도구 |
 |---|---|
 | 조회 | `awr_overview`, `awr_status`, `awr_batch_status`, `awr_feature_status`, `awr_feature_summary`, `awr_feature_list`, `awr_feature_show` |
-| 설정과 기준 | `awr_setup`, `awr_criteria`, `awr_commit` |
+| 설정과 기준 | `awr_setup`, `awr_settings`, `awr_criteria`, `awr_commit` |
 | 단독 작업 | `awr_start`, `awr_brief`, `awr_test`, `awr_review`, `awr_fix`, `awr_accept` |
 | 병렬 배정 | `awr_batch_plan`, `awr_batch_baseline`, `awr_batch_start`, `awr_batch_reassign`, `awr_batch_test`, `awr_batch_integrate`, `awr_batch_accept`, `awr_batch_close` |
 | 병렬 작업자 전용 | `awr_lane_list`, `awr_lane_read`, `awr_lane_write`, `awr_lane_done` |

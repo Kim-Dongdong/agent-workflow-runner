@@ -38,6 +38,9 @@ GROUPS = dict(feature_start="plan", feature_amend="plan_change", feature_accept=
               feature_review="external", review="external", criteria="external", commit_candidate="task_commit",
               commit_baseline="task_commit", fix="intervention", batch_reassign="intervention")
 COUNTED = ("plan", "plan_change", "task_commit", "intervention", "external", "final", "stop")
+# Asked before the Feature began and shown apart from its own: the first registration and each change
+# of the settings. Neither can be asked while a Feature is open.
+BEFORE = ("setup", "settings")
 RERUN = "각 건수는 그 실행 한 번에서 센 값이다. 같은 시험이 여러 실행에 다시 포함되므로 서로 더해 고유 시험 수로 쓰지 않는다."
 
 
@@ -224,6 +227,9 @@ class View:
         gaps, final, state = self.gaps, self.final, self.state
         if state.get("plan_hash") != digest(encoded(self.plan)):
             gaps.append("마지막 계획 기록의 지문이 상태 기록과 다릅니다.")
+        profile = self.plan.get("profile")
+        if not isinstance(profile, dict) or not isinstance(profile.get("test"), list):
+            gaps.append("계획 기록에 당시의 검사 명령이 없습니다. 어떤 명령으로 검사했는지 이 기록으로는 알 수 없습니다.")
         if self.active and closed:
             gaps.append("진행 중 표식과 종료 표식이 함께 있습니다.")
         if not self.active and not closed:
@@ -621,7 +627,7 @@ class View:
             end = _when(answers.get(final, {}).get("responded_at")) or _when((self.final or {}).get("at")) or _when(
                 self.state.get("at"))
         tasks, notes = set(self.tasks()), []
-        count = {k: dict(asked=0, approved=0, declined=0) for k in (*COUNTED, "setup")}
+        count = {k: dict(asked=0, approved=0, declined=0) for k in (*COUNTED, *BEFORE)}
         outcomes = {k: dict(approved=0, declined=0, cancelled=0, other=0, unanswered=0) for k in count}
         asked = {r.get("request_id"): r for r in log if r.get("event") == "request"}
         unverified = 0
@@ -668,10 +674,10 @@ class View:
             elif rid and rid == final:
                 add("final", row)
             elif at is None or since is None:
-                unverified += op != "setup"
+                unverified += op not in BEFORE
             elif at < since:
-                if op == "setup":
-                    add("setup", row)
+                if op in BEFORE:
+                    add(op, row)
             elif end is None or at <= end:
                 # Only one Feature is open at a time, so a Feature form inside this window is this Feature's.
                 ours = str(op).startswith("feature_") or row.get("task_id") in tasks
@@ -731,7 +737,8 @@ class View:
             window=dict(since=self.plans[0].get("created"), until=end.isoformat() if end else None),
             reading="asked는 요청 기록이 있는 것만 센다. declined는 응답이 있고 승인이 아닌 것이며, 거절·취소·응답 미확인의 "
                     "구분은 outcomes에 있다. 완료 상태(completion)와 로그로 확인되는 승인 수는 따로 읽는다. "
-                    "setup은 이 Feature 이전의 저장소 초기 설정이며 합계에 넣지 않는다. 자동 커밋과 통합은 계획 승인에 "
+                    "setup은 이 Feature 이전의 저장소 초기 설정, settings는 이 Feature 이전의 설정 변경 요청(이어서 적용과 "
+                    "무효 처리 포함)이며 합계에 넣지 않는다. 자동 커밋과 통합은 계획 승인에 "
                     "따른 자동 실행이고 사람이 그때마다 승인한 것이 아니다. 감사 로그는 클라이언트의 응답과 서버 판정의 "
                     "기록이다.", notes=notes)
         return self._ledger
@@ -739,8 +746,13 @@ class View:
     # What the tools return
 
     def front(self):
-        final = self.final or {}
-        return dict(feature=self.id, phase=self.phase, meaning=MEANING.get(self.phase), active=self.active,
+        final, profile = self.final or {}, self.plan.get("profile")
+        profile = profile if isinstance(profile, dict) else {}
+        # The check command and the revision of the settings this Feature was planned under, as its plan
+        # record has them. The registered settings may have been changed since.
+        held = dict(test=profile.get("test"), settings_revision=profile.get("revision", 0)
+                    if isinstance(profile.get("test"), list) else None)
+        return dict(held, feature=self.id, phase=self.phase, meaning=MEANING.get(self.phase), active=self.active,
                     goal=self.plan.get("goal"), branch=self.plan.get("branch"), origin=self.origin,
                     origin_ref=self.plans[0].get("origin_ref"), tip=self.tip, review_id=self.review_id(),
                     ended_at=final.get("at") or (self.state.get("at") if not self.active else None),

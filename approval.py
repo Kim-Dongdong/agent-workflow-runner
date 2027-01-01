@@ -82,6 +82,8 @@ def record(folder, tool, args, event):
         else:
             row.update(responded_at=now, duration_ms=event["duration_ms"], action=event["action"],
                        confirmed=event["confirmed"], approved=event["approved"], reason=event["reason"])
+        if event.get("channel"):  # Only a request that did not come through the conversation says so.
+            row["channel"] = event["channel"]
         _append(folder, "approvals.jsonl", row)
     except Exception:
         raise ValueError("승인 감사 기록을 저장하지 못해 이번 요청을 중단했습니다. "
