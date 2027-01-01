@@ -19,6 +19,7 @@
 | 도구 | 양식 첫 줄의 작업 종류 | 승인하는 내용 | `ask` 호출 위치 |
 |---|---|---|---|
 | `awr_setup` | 프로젝트 초기 설정 | 로컬 검사 명령, 필수 CI 이름, 저장소 유형 등록 | `awr.py` `run` (setup) |
+| `awr_settings` | 프로젝트 설정 변경 / 이어서 적용 / 무효 처리 | 등록한 설정의 변경과 `READY` 작업의 이전, 또는 끊긴 변경의 나머지 적용이나 무효 기록 | `awr.py` `approved` (`change`, `recover`) |
 | `awr_criteria` | 기준 검토 | 구현 전 공개 초안 전문을 Codex로 전송 | `manager.py` `public_review` |
 | `awr_start` | 구현 시작 | 기준 커밋에서 구현 한 건과 로컬 검사 1회 | `awr.py` `run` (start) |
 | `awr_fix` | 수정 허가 | 재현한 결함 한 건의 수정과 로컬 재검사 1회 (작업당 최대 3회) | `awr.py` `run` (fix) |

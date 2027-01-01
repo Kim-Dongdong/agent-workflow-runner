@@ -31,12 +31,14 @@ OTHER = ["python", "-B", "-c", "pass"]
 class Tool(base.Base):
     def setUp(self):
         super().setUp()
-        self.forms = []
+        self.forms, self.during = [], None
 
     def ask(self, answer=True):
         def ask(message):
             ask.request_id = "awr-" + format(len(self.forms), "024x")
             self.forms.append(str(message))
+            if self.during:  # What happens in the world while the form waits for its answer.
+                self.during()
             return answer
         return ask
 
@@ -123,6 +125,36 @@ class Changed(Tool):
         self.assertEqual((self.profile()["repo"], self.profile()["required"], self.profile()[settings.KEY]),
                          ("local", [], 2))
 
+    def test_added_lists_of_checks_that_differ_never_make_the_same_form(self):
+        """Found in review: one name with a comma in it and two names were shown as the same line."""
+        self.remote()
+        for one, other in ((["unit, lint"], ["unit", "lint"]), (["ci  suite"], ["ci suite"]), (["a, b", "c"], ["a", "b, c"])):
+            with self.subTest(one=one):
+                self.forms.clear()
+                self.denied(False, checks=one)
+                self.denied(False, checks=other)
+                self.assertEqual(len(self.forms), 2)
+                self.assertNotEqual(self.forms[0], self.forms[1])
+        self.assertIn('"test" → "unit, lint"', self.shown(["unit, lint"]))
+        self.assertIn('"test" → "unit", "lint"', self.shown(["unit", "lint"]))
+
+    def shown(self, checks):
+        self.forms.clear()
+        self.denied(False, checks=checks)
+        return self.forms[0]
+
+    def test_added_every_task_that_is_moved_is_named(self):
+        names = [f"TT-{i:02d}" for i in range(1, 9)]
+        for name in names:
+            self.assertIn(name, awr._tasks(names))
+        self.assertEqual(awr._tasks([]), "없음")
+
+    def test_added_request_that_mixes_a_change_with_an_unfinished_one_is_refused(self):
+        self.register(PYTHON)
+        self.assertIn("시도 ID와 함께", self.denied(action="void", feature_limit=2))
+        self.assertIn("비어 있습니다", self.denied(test=[]))
+        self.assertEqual(self.forms, [])
+
     def test_added_tool_is_listed_and_is_not_a_query(self):
         names = [tool["name"] for tool in manager.TOOLS]
         self.assertEqual(len(names), 38)
@@ -155,6 +187,28 @@ class Held(Tool):
         self.assertIn("시작되지 못한 경우에만", self.denied(test=OTHER))
         self.settings(feature_limit=2)  # What does not touch the checks is still allowed.
         self.assertEqual(self.records(SOLO)[-1]["profile"]["feature_limit"], 2)
+
+    def test_added_check_that_once_failed_stands_though_its_program_is_gone_now(self):
+        launch.install(self.bin, "failing")
+        self.waiting([TOOL])
+        Path(launch.EDIT[SOLO]).write_text("1\n")
+        self.refused("test", task=SOLO)
+        self.assertEqual(self.records(SOLO)[-1]["phase"], "LOCAL_FAILED")
+        self.call("fix", task=SOLO, ac="AC-01", evidence="the check ended with 2", hypothesis="wrong value", seconds=0)
+        self.assertEqual(self.records(SOLO)[-1]["phase"], "READY")
+        self.assertNotIn("local", self.records(SOLO)[-1])
+        launch.install(self.bin, None)
+        self.assertFalse(settings.found([TOOL])[0])
+        said = self.denied(test=PYTHON)
+        self.assertIn("이미 검사 결과를 받은 작업", said)
+        self.assertIn(SOLO, said)
+        self.assertEqual(self.forms, [])
+
+    def test_added_program_that_came_back_while_the_form_waited_is_not_replaced(self):
+        self.waiting([TOOL])
+        self.during = lambda: launch.install(self.bin, "good")
+        self.assertIn("시작되지 못한 경우에만", self.denied(test=PYTHON))
+        self.assertEqual(len(self.forms), 1)  # Approved, and still not applied.
 
     def test_added_program_that_cannot_be_found_now_may_be_replaced(self):
         self.waiting([TOOL])
@@ -211,6 +265,8 @@ class Unfinished(Tool):
         self.assertEqual(self.refused("start", task=B), settings.UNFINISHED)
         self.assertIn("새 값은 받지 않습니다", self.denied(attempt=attempt, action="resume", test=OTHER))
         self.assertIn("새 값은 받지 않습니다", self.denied(attempt=attempt))
+        for empty in (dict(checks=[]), dict(test=[])):  # An empty list is a value too.
+            self.assertIn("새 값은 받지 않습니다", self.denied(attempt=attempt, action="resume", **empty))
         self.assertIn("이어서 적용하세요", self.denied(attempt=attempt, action="void"))
         self.assertEqual(self.forms, [])
 
@@ -247,6 +303,21 @@ class Unfinished(Tool):
         self.assertIn("무효", self.denied(attempt=attempt, action="resume"))
         self.assertEqual(self.profile(), self.old)
         self.assertEqual(self.settings(test=PYTHON)["revision"], 1)
+
+    def test_added_state_that_was_read_wrongly_once_never_skips_the_form(self):
+        """Found in review: a first reading that failed sent the request to the branch that answers
+        without a form, and that branch then read again and wrote."""
+        for action, after in (("void", None), ("resume", 1)):
+            with self.subTest(action=action):
+                attempt = self.stop(after)["attempt"]
+                true = settings.report(self.root)
+                wrong = [dict(true, stage="conflict")]
+                with patch.object(settings, "report", side_effect=lambda root: wrong.pop() if wrong else true):
+                    self.assertIn("달라졌습니다", self.denied(attempt=attempt, action=action))
+                self.assertEqual(self.forms, [])
+                self.settings(attempt=attempt, action=action)  # As it should be: asked, then done.
+                self.assertEqual(len(self.forms), 1)
+                self.assertIsNone(self.call("overview")["settings_change"])
 
     def test_added_id_of_no_change_is_refused_and_no_form_is_shown(self):
         self.stop(1)
@@ -295,8 +366,8 @@ class Terminal(Tool):
         asked, answered = self.log()[before:]
         self.assertEqual((asked["event"], asked["operation"], asked["tool"], asked["channel"]),
                          ("request", "settings", "awr_settings", "terminal"))
-        self.assertEqual((answered["event"], answered["approved"], answered["request_id"]),
-                         ("response", True, asked["request_id"]))
+        self.assertEqual((answered["event"], answered["approved"], answered["request_id"], answered["channel"]),
+                         ("response", True, asked["request_id"], "terminal"))
         self.assertIn(asked["request_id"], said)
         attempt = json.loads(said[said.rindex("\n{"):])["attempt"]
         intent = settings._intent(self.root, 1, attempt)
@@ -341,7 +412,17 @@ class Terminal(Tool):
         self.assertIn("이어서 적용", said)
         self.assertIsNone(self.call("overview")["settings_change"])
         self.assertEqual(self.records(SOLO)[-1]["profile"]["test"], PYTHON)
-        self.assertEqual([r["operation"] for r in self.log() if r.get("channel") == "terminal"], ["settings"] * 2)
+        self.assertEqual([r["event"] for r in self.log() if r.get("channel") == "terminal"],
+                         ["request", "response"] * 2)
+        kept = self.files()
+        code, said = self.typed("RESUME", "--resume", attempt)  # Already complete: its result, and nothing written.
+        self.assertEqual(code, 0, said)
+        self.assertIn('"done"', said)
+        self.assertNotIn("[AWR 승인]", said)
+        self.assertEqual(self.files(), kept)
+        code, said = self.typed("RESUME", "--resume", attempt, "--no-checks")
+        self.assertEqual(code, 1)
+        self.assertIn("새 값은 받지 않습니다", said)
 
     def test_regression_adapter_file_that_changed_is_pinned_again_from_the_terminal_only(self):
         script = self.bin / "ci.py"
@@ -363,13 +444,18 @@ class Terminal(Tool):
         self.assertNotEqual(second["sha256"], first["sha256"])
         for part in (first["sha256"][:12], second["sha256"][:12]):
             self.assertIn(part, said)
-        self.settings(feature_limit=2)  # Another change from the conversation leaves the pinned file as it is.
+        script.write_text("print('three')\n")
+        self.settings(feature_limit=2)  # Another change from the conversation leaves the pin as it is.
         self.assertEqual(self.profile()["adapter"], second)
+        said = self.denied(repo="local", checks=[])  # It would take the pin away: not from the conversation.
+        self.assertIn("터미널에서만", said)
+        self.assertEqual(self.forms[1:], [])
         code, said = self.typed("SETTINGS", "--adapter", str(self.home / "proof.py"))  # Inside the repository.
         self.assertEqual(code, 1)
         self.assertIn("저장소 외부", said)
         code, said = self.typed("SETTINGS", "--repo", "local", "--no-checks")
         self.assertEqual(code, 0, said)
+        self.assertIn("CI 어댑터", said)  # The form says that the pin goes.
         self.assertIsNone(self.profile()["adapter"])
 
     def test_added_options_that_contradict_each_other_are_refused(self):

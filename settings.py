@@ -8,6 +8,7 @@ Nothing here asks a person or takes the lock. The caller holds the lock of the w
 plan, and calls begin() only after the approval.
 """
 import contextlib
+import json
 import os
 import re
 import secrets
@@ -72,8 +73,13 @@ def rules(repo, checks, test, adapter, limit):
 def _said(key, value):
     if value is None:
         return "3건 (기본값)" if key == "feature_limit" else "없음"
-    if key in ("required", "test") and isinstance(value, list):
-        return (" " if key == "test" else ", ").join(map(str, value)) or "없음"
+    if key == "test" and isinstance(value, list):
+        return " ".join(map(str, value)) or "없음"
+    if key == "required" and isinstance(value, list):
+        # Each name in quotes, so that one name with a comma in it is not read as two. The form joins
+        # runs of spaces into one: a run inside a name is written with a sign for each space.
+        return ", ".join(re.sub(r" {2,}", lambda run: "\u2420" * len(run.group()),
+                                json.dumps(str(name), ensure_ascii=False)) for name in value) or "없음"
     if key == "adapter" and isinstance(value, dict):
         return f"{value.get('path')} · {str(value.get('sha256'))[:12]}"
     return f"{value}건" if key == "feature_limit" else str(value)
@@ -102,8 +108,9 @@ def held(root, plan):
     Such a task was given leave to go on under the settings it saw, and one that waits after a failed
     check must still meet the check that failed. The repository, the CI adapter and the required
     checks therefore stay, but for checks that are added. The check command may be corrected only
-    when the old one never started: its program cannot be found now, or every waiting task's record
-    says why it was not started. That the old one did not start says nothing of how strict the new
+    when the old one never started: no waiting task has a result of a check from it, and either its
+    program cannot be found now or every waiting task's record says why it was not started. That the
+    program is gone now does not undo a check that once ran. That the old one did not start says nothing of how strict the new
     one is. A person reads that on the form."""
     if not plan["tasks"]:
         return
@@ -114,9 +121,16 @@ def held(root, plan):
             why + "저장소와 CI 어댑터는 바꿀 수 없습니다." + later)
     require(set(before.get("required") or []) <= set(after.get("required") or []),
             why + "필수 CI는 더할 수만 있습니다." + later)
-    if after.get("test") != before.get("test") and found(before.get("test") or [])[0]:
-        require(all("launch" in _history(root / row["task"])[-1] for row in plan["tasks"]),
-                why + "검사 명령은 기존 명령이 시작되지 못한 경우에만 고칠 수 있습니다." + later)
+    if after.get("test") == before.get("test"):
+        return
+    only = "검사 명령은 기존 명령이 시작되지 못한 경우에만 고칠 수 있습니다."
+    past = {row["task"]: _history(root / row["task"]) for row in plan["tasks"]}
+    # A result that this command once gave a waiting task stands, wherever its program is now.
+    ran = [task for task, rows in past.items()
+           if any("local" in r and (r.get("profile") or {}).get("test") == before.get("test") for r in rows)]
+    require(not ran, why + only + " 이 명령으로 이미 검사 결과를 받은 작업이 있습니다(" + ", ".join(ran) + ")." + later)
+    if found(before.get("test") or [])[0]:
+        require(all("launch" in rows[-1] for rows in past.values()), why + only + later)
 
 
 def _move(source, target):
@@ -487,9 +501,31 @@ def report(root):
     if intent is None:
         return None
     where, rows = stage(root, intent)
-    return dict(_told(intent, where, [r["task"] for r in rows if r["state"] == "moved"],
+    told = dict(_told(intent, where, [r["task"] for r in rows if r["state"] == "moved"],
                       [r["task"] for r in rows if r["state"] == "old"]),
                 conflict=[r["task"] for r in rows if r["state"] == "conflict"])
+    if where == "conflict":  # Also when no task is named: the settings file itself is neither value.
+        told["reason"] = _stuck(intent, rows)
+    return told
+
+
+def settled(root, attempt, action):
+    """Answer a request about a change that is not the one waiting to be finished. Nothing is written.
+
+    The result of one already complete for 'resume', and of one already set aside for 'void'. Any
+    other is refused, and so is one whose records cannot be told apart."""
+    intent = pending(root)
+    if intent is not None and intent["attempt"] == attempt:
+        where, rows = stage(root, intent)
+        require(where != "conflict", _stuck(intent, rows))
+        require(False, "변경의 상태가 확인하는 사이에 달라졌습니다. 다시 요청하세요.")
+    known = _named(root, attempt)
+    if action == "resume":
+        require(known and ".done" in known[1], "이어서 적용할 변경이 아닙니다. 무효가 됐거나 없는 변경입니다.")
+        finished = _intent(root, known[0], attempt)
+        return _told(finished, "done", [t["task"] for t in finished["tasks"]])
+    require(known and ".void" in known[1], "무효로 할 변경이 아닙니다. 끝났거나 없는 변경입니다.")
+    return dict(attempt=attempt, revision=known[0], stage="void")
 
 
 def resume(root, attempt):

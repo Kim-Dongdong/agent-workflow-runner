@@ -248,24 +248,25 @@ def approved(root, ask, label, kind, what, impact, rows, note):
     human()
     request = "awr-" + secrets.token_hex(12)
     text = text[:text.request_id_at] + request + text[text.request_id_at:]
-    print(text, flush=True)
     approval.record(root, "awr_settings", {}, dict(
         event="request", request_id=request, channel="terminal",
         message_hash=hashlib.sha256(text.encode("utf-8", errors="backslashreplace")).hexdigest()))
+    print(text, flush=True)
     began, typed = time.monotonic(), False
     try:
         typed = input(f"계속하려면 {label} 입력 > ").strip() == label
     except (EOFError, KeyboardInterrupt):
         pass
     approval.record(root, "awr_settings", {}, dict(
-        event="response", request_id=request, action="accept" if typed else "decline", confirmed=typed or None,
+        event="response", request_id=request, channel="terminal", action="accept" if typed else "decline",
+        confirmed=typed or None,
         approved=typed, reason=None if typed else "declined", duration_ms=round((time.monotonic() - began) * 1000)))
     require(typed, "취소했습니다.")
     return request
 
 
 def _tasks(names):
-    return ", ".join(names[:6]) + (f" 외 {len(names) - 6}건" if len(names) > 6 else "") if names else "없음"
+    return ", ".join(names) if names else "없음"  # All of them: a person approves each one that is moved.
 
 
 def change(root, args, ask):
@@ -275,12 +276,17 @@ def change(root, args, ask):
     before = read(config)
     values = {k: v for k, v in before.items() if k != settings.KEY}
     given = {k: getattr(args, k, None) for k in ("repo", "check", "test", "adapter", "feature_limit")}
-    given["test"] = given["test"] or None
+    require(getattr(args, "action", None) is None, "이어서 적용과 무효 처리는 시도 ID와 함께 지정합니다.")
     require(any(v is not None for v in given.values()), "바꿀 설정을 하나 이상 지정하세요.")
+    require(given["test"] is None or given["test"], "검사 명령이 비어 있습니다. 실행 파일과 인수를 지정하세요.")
     if given["repo"] is not None:
         values["repo"] = given["repo"]
-        if given["repo"] == "local":
-            values["adapter"] = None  # A local project has no CI to ask.
+        if given["repo"] == "local" and values.get("adapter"):
+            # A local project has no CI to ask, so its pinned adapter goes with the repository. That is
+            # a change of the adapter, and only a person at a terminal changes it. The form shows it.
+            require(ask is None, "이 프로젝트에는 CI 어댑터가 고정돼 있습니다. 로컬 전용으로 바꾸면 어댑터 고정이 "
+                                 "사라지므로 터미널에서만 바꿀 수 있습니다.")
+            values["adapter"] = None
     if given["check"] is not None:
         values["required"] = list(given["check"])
     if given["test"]:
@@ -315,6 +321,7 @@ def change(root, args, ask):
                        " · ".join(f"{label}: {new}" for label, _, new in
                                   settings.differences(plan["before"], plan["after"])),
                        f"설정과 READY 작업 {len(moved)}건의 기록 변경 · 검사 실행 없음", rows, note)
+    settings.held(root, plan)  # Again: a program that was not there may have come back while the form waited.
     told = settings.begin(root, plan, channel="terminal" if ask is None else "conversation", request=request,
                           shown=rows)
     print(encoded(told))
@@ -325,7 +332,7 @@ def recover(root, args, ask):
     """Go on with the unfinished change of this id, or set it aside. It takes no new values: what is
     applied is the intent on disk, shown again and approved again."""
     attempt, action = args.attempt, getattr(args, "action", None)
-    require(action in ("resume", "void") and all(getattr(args, k, None) in (None, []) for k in
+    require(action in ("resume", "void") and all(getattr(args, k, None) is None for k in
                                                  ("repo", "check", "test", "adapter", "feature_limit")),
             "끝나지 않은 변경에는 시도 ID와 이어서 적용(resume) 또는 무효(void)만 지정합니다. 새 값은 받지 않습니다.")
     config = root / "project.json"
@@ -333,26 +340,30 @@ def recover(root, args, ask):
     told = settings.report(root)
     if told is None or told["attempt"] != attempt or told["stage"] == "conflict":
         # Already complete, already set aside, not this one, or unclear: settings answers or refuses. No form.
-        result = settings.resume(root, attempt) if action == "resume" else settings.void(root, attempt)
-        return result or dict(attempt=attempt, stage="void")
+        result = settings.settled(root, attempt, action)
+        print(encoded(result))
+        return result
     require(action != "resume" or told["stage"] == "replaced", settings.NOTHING)
     require(action != "void" or told["stage"] == "intent",
             "이미 적용되기 시작한 변경은 무효로 할 수 없습니다. 이어서 적용하세요.")
     intent = settings.pending(root)
+    moved_on = "확인을 기다리는 사이에 변경의 기록이 달라졌습니다. 상태를 다시 조회한 뒤 요청하세요."
     rows = [["프로젝트", Path.cwd().name], ["시도 ID", attempt],
             ["설정 회차", f"{settings.number(intent['before'])} → {intent['revision']}"],
             *[[label, f"{old} → {new}"] for label, old, new in settings.differences(intent["before"], intent["after"])],
-            ["처음 요청", f"{intent.get('at')} · {intent.get('channel')} · {intent.get('request') or '요청 ID 없음'}"],
+            ["처음 승인 뒤 기록", f"{intent.get('at')} · {intent.get('channel')} · {intent.get('request') or '요청 ID 없음'}"],
             ["이미 옮긴 작업", _tasks(told["moved"])], ["아직 옮기지 않은 작업", _tasks(told["waiting"])]]
     if action == "resume":
         request = approved(root, ask, "RESUME", "프로젝트 설정 변경 · 이어서 적용",
                            f"끊긴 변경 {attempt}의 남은 기록을 씁니다", "설정은 이미 새 값 · 남은 작업 기록과 완료 기록 작성",
                            rows, "처음 승인한 변경을 디스크의 기록 그대로 끝까지 적용합니다. 새 값은 받지 않습니다.")
+        require(settings.pending(root) == intent and settings.report(root) == told, moved_on)
         result = settings.resume(root, attempt)
     else:
         request = approved(root, ask, "VOID", "프로젝트 설정 변경 · 무효 처리",
                            f"적용된 것이 없는 변경 {attempt}를 무효로 남깁니다", "설정과 작업 기록은 그대로 · 무효 기록만 추가",
                            rows, "이 변경은 아무것도 적용하지 않은 채 끊겼습니다. 무효로 한 뒤 필요하면 다시 요청합니다.")
+        require(settings.pending(root) == intent and settings.report(root) == told, moved_on)
         settings.void(root, attempt)
         result = dict(attempt=attempt, stage="void")
     result = dict(result, request=request)
@@ -653,6 +664,7 @@ def main():
             args.action = "resume" if args.resume else "void" if args.void else None
             if args.no_checks:
                 args.check = []
+            args.test = args.test or None  # No --test at all. An empty one cannot be typed.
         if args.op == "status":
             run(args)
         else:  # The lock the conversation path takes, so the two paths never change records at once.

@@ -58,7 +58,7 @@ Skill 두 개(`skills/plan`, `skills/work`)는 초기 버전의 수동 실행 �
 | 구분 | 도구 |
 |---|---|
 | 조회 | `awr_overview`, `awr_status`, `awr_batch_status`, `awr_feature_status`, `awr_feature_summary`, `awr_feature_list`, `awr_feature_show` |
-| 설정과 기준 | `awr_setup`, `awr_criteria`, `awr_commit` |
+| 설정과 기준 | `awr_setup`, `awr_settings`, `awr_criteria`, `awr_commit` |
 | 단독 작업 | `awr_start`, `awr_brief`, `awr_test`, `awr_review`, `awr_fix`, `awr_accept` |
 | 병렬 배정 | `awr_batch_plan`, `awr_batch_baseline`, `awr_batch_start`, `awr_batch_reassign`, `awr_batch_test`, `awr_batch_integrate`, `awr_batch_accept`, `awr_batch_close` |
 | 병렬 작업자 전용 | `awr_lane_list`, `awr_lane_read`, `awr_lane_write`, `awr_lane_done` |

@@ -227,7 +227,8 @@ class View:
         gaps, final, state = self.gaps, self.final, self.state
         if state.get("plan_hash") != digest(encoded(self.plan)):
             gaps.append("마지막 계획 기록의 지문이 상태 기록과 다릅니다.")
-        if not isinstance((self.plan.get("profile") or {}).get("test"), list):
+        profile = self.plan.get("profile")
+        if not isinstance(profile, dict) or not isinstance(profile.get("test"), list):
             gaps.append("계획 기록에 당시의 검사 명령이 없습니다. 어떤 명령으로 검사했는지 이 기록으로는 알 수 없습니다.")
         if self.active and closed:
             gaps.append("진행 중 표식과 종료 표식이 함께 있습니다.")
@@ -745,7 +746,8 @@ class View:
     # What the tools return
 
     def front(self):
-        final, profile = self.final or {}, self.plan.get("profile") or {}
+        final, profile = self.final or {}, self.plan.get("profile")
+        profile = profile if isinstance(profile, dict) else {}
         # The check command and the revision of the settings this Feature was planned under, as its plan
         # record has them. The registered settings may have been changed since.
         held = dict(test=profile.get("test"), settings_revision=profile.get("revision", 0)
