@@ -23,6 +23,9 @@ INSIDE = ("CLAUDECODE", "CODEX_THREAD_ID", "CI")  # The signs awr.human() reads.
 # that file starts node by its bare name: a node lying in the repository would be what runs.
 # cli/awr.cmd sets the same for its own start of Python.
 RULE = "NoDefaultCurrentDirectoryInExePath"
+# Git takes the repository from these and not from the folder. AWR goes by the folder, and a path
+# in them that is relative no longer leads anywhere once the root has been gone to.
+ELSEWHERE = ("GIT_DIR", "GIT_WORK_TREE")
 STOPS = ("python", "git", "claude", "repository")  # Without any of these there is no conversation to open.
 MARK = {diagnosis.OK: "확인", diagnosis.WARN: "주의", diagnosis.FAIL: "실패", diagnosis.INFO: "참고",
         diagnosis.SKIP: "해당 없음"}
@@ -47,30 +50,44 @@ def choose():
         return input("대상 Git 저장소 폴더를 입력하세요 > ").strip().strip('"')
 
 
+def _top(directory):
+    """The root Git names for this folder, or None: no Git, no repository, or a root that is not there."""
+    try:
+        said = subprocess.run(["git", "rev-parse", "--show-toplevel"], executable=programs.git(), cwd=directory,
+                              capture_output=True, stdin=subprocess.DEVNULL)
+        if said.returncode:
+            return None
+        return Path(said.stdout.decode("utf-8", errors="replace").strip()).resolve(strict=True)
+    except (OSError, ValueError):
+        return None
+
+
 def settle(folder):
     """Go to the folder, and on to the root of its repository when it is in one. The root, or None.
 
     The repository is closed to every search for a program before the first search is made, so the
-    Git that is asked where the root is does not come from it."""
+    Git that is asked where the root is does not come from it. Where the root turns out to be another
+    folder than the one closed, a Git that was found inside it is forgotten and looked for again."""
     try:
         directory = Path(folder).resolve(strict=True)
         os.chdir(directory)
     except OSError:
         raise ValueError(f"폴더를 열 수 없습니다: {folder}") from None
     for parent in (directory, *directory.parents):
-        if (parent / ".git").exists():  # The nearest one is the root Git will name, or near enough to close.
+        if (parent / ".git").exists():  # The nearest one is the root Git will name, in all but odd cases.
             programs.avoid(parent)
             break
-    try:
-        said = subprocess.run(["git", "rev-parse", "--show-toplevel"], executable=programs.git(), cwd=directory,
-                              capture_output=True, stdin=subprocess.DEVNULL)
-        if said.returncode:
-            return None
-        root = Path(said.stdout.decode("utf-8", errors="replace").strip()).resolve(strict=True)
-        os.chdir(root)
-    except (OSError, ValueError):  # No Git, or a root that cannot be entered. The diagnosis says which.
-        return None
+    root = _top(directory)
+    if root is None:
+        return None  # The diagnosis says which it is.
     programs.avoid(root)
+    programs.recheck("git")
+    if _top(directory) != root:  # No Git outside the repository, or one that names another root.
+        return None
+    try:
+        os.chdir(root)
+    except OSError:
+        return None
     return root
 
 
@@ -109,6 +126,10 @@ def manager(folder, pick):
     if inside:
         raise ValueError(f"AI 세션이나 자동 실행 환경 안에서는 AWR 세션을 새로 열지 않습니다({', '.join(inside)}). "
                          "별도 터미널에서 실행하세요. 환경 점검은 여기서도 awr doctor로 볼 수 있습니다.")
+    elsewhere = [name for name in ELSEWHERE if os.getenv(name)]
+    if elsewhere:
+        raise ValueError(f"환경 변수 {', '.join(elsewhere)}이(가) 설정돼 있습니다. AWR은 폴더로 저장소를 찾습니다. "
+                         "이 변수가 없는 터미널에서 실행하세요.")
     kit = Path(__file__).resolve().parent
     if os.name == "nt" and any(ch in str(kit) for ch in "%&|^<>"):
         raise ValueError("플러그인은 셸 특수문자가 없는 경로에 두세요.")
