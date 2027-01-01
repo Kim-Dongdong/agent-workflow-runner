@@ -22,6 +22,7 @@ from pathlib import Path
 
 import approval
 import assessment
+import candidates
 import check_runner
 import integration
 import programs
@@ -178,6 +179,21 @@ def _profile(root):
                  f"{kind} · 설정 회차 {profile.get(settings.KEY, 0)} · 검사 명령 {' '.join(test)}"), profile
 
 
+def _candidates(out):
+    """The item for the check commands this repository's files point to. out is given the candidates."""
+    out += candidates.found()
+    if not out:
+        return _item("candidates", "검사 명령 후보", INFO, "빌드 도구의 표식 파일에서 찾은 후보 없음",
+                     "등록할 검사 명령을 직접 알려 주세요. 파일 이름만 보고 지어내지 않습니다.")
+
+    def one(each):
+        flaws = ([] if each["registers"] else ["등록 규칙에 맞지 않음"]) + ([] if each["starts"] else [each["missing"]])
+        return f"{' '.join(each['test'])} (근거 {each['basis']}" + "".join(" · " + flaw for flaw in flaws) + ")"
+    return _item("candidates", "검사 명령 후보", INFO, " / ".join(map(one, out)),
+                 "등록할 때 이 가운데 고르거나 다른 명령을 알려 주세요. 후보는 파일을 보고 찾았을 뿐 실행해 보지 않았습니다. "
+                 "실행 파일을 찾은 후보도 실행하면 실패할 수 있습니다.")
+
+
 def _check(profile):
     starts, where = settings.found(profile["test"])
     if starts:
@@ -323,13 +339,16 @@ def report(entry=False):
     except Exception as exc:
         repository, root = _unseen("repository", "저장소", FAIL, exc), None
     items.append(repository)
-    profile = None
+    profile, proposed = None, None
     if root is not None:
         try:
             registered, profile = _profile(root)
         except Exception as exc:
             registered = _unseen("settings", "등록한 설정", FAIL, exc)
         items.append(registered)
+        if profile is None and registered["state"] == INFO:  # Not registered yet: what could be.
+            proposed = []
+            look("candidates", "검사 명령 후보", INFO, _candidates, proposed)
     lane = profile is not None and "test_env" in profile
     if lane:  # Made by AWR for one task of a batch. Every tool but the status ones refuses here.
         items.append(_item("lane", "병렬 구현용 사본", FAIL, "이 폴더는 AWR이 병렬 작업에 만든 작업 사본",
@@ -370,5 +389,8 @@ def report(entry=False):
         verdict = "로컬 검사까지는 가능. " + " ".join(item["action"].split(". ")[0] + "." for item in outside) + temp
     else:
         verdict = "원격 작업 가능." + temp
-    return dict(ready=not blocked, verdict=verdict, blocked=blocked, items=items,
+    told = dict(ready=not blocked, verdict=verdict, blocked=blocked, items=items,
                 notes=[ENTRY if entry else SESSION, READ_ONLY])
+    if proposed is not None:
+        told["candidates"] = proposed
+    return told

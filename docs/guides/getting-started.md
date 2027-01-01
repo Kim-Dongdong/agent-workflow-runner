@@ -76,6 +76,22 @@ awr doctor
 
 Manager가 저장소에서 빌드 도구와 검사 명령을 찾아 제안하고, 확인되지 않은 값만 묻는다. 모르는 값은 문장으로 알려 주면 된다.
 
+제안에는 서버가 찾은 검사 명령 후보가 들어간다. 후보는 저장소 루트의 표식 파일에서만 나온다.
+
+| 표식 파일 | 후보 |
+|---|---|
+| `pytest.ini`, 또는 pytest 설정이 있는 `pyproject.toml`·`setup.cfg`·`tox.ini` | `python -m pytest` |
+| `pyproject.toml`·`setup.cfg`·`setup.py` 가운데 하나와 `tests` 폴더의 `test*.py` | `python -m unittest discover -s tests` |
+| `package.json`의 `scripts.test` (npm이 처음 넣는 자리 표시 문구는 제외) | `npm test`. `yarn.lock`이 있으면 `yarn test`, `pnpm-lock.yaml`이 있으면 `pnpm test` |
+| `pom.xml` | `mvn test`. 저장소에 래퍼가 있으면 `./mvnw test` |
+| `build.gradle`, `build.gradle.kts` | `gradle test`. 저장소에 래퍼가 있으면 `./gradlew test` |
+| `Cargo.toml` | `cargo test` |
+| `go.mod` | `go test ./...` |
+
+Windows에서는 명령 파일인 도구를 확장자까지 적은 이름으로 제안한다(`npm.cmd`, `mvnw.cmd`, `gradlew.bat`). 후보마다 근거 파일, 등록 규칙을 통과하는지, 실행 파일을 찾았는지가 함께 나온다. 표식 파일이 여럿이면 후보가 전부 나오고 그 가운데 고른다. 표식 파일이 없으면 후보 없이 검사 명령을 묻는다.
+
+후보는 파일을 보고 찾은 것이다. 실행해 보지 않으며 의존성이 설치돼 있는지도 보지 않는다. 실행 파일을 찾은 후보도 실행하면 실패할 수 있다. 필수 CI 검사의 이름은 제안하지 않는다. 터미널의 `awr doctor`에서도 같은 후보를 볼 수 있다.
+
 > 윈도우 Gradle 프로젝트고 필수 Actions 검사 이름은 build랑 unit-tests야.
 
 원격 CI 없이 쓰려면 로컬 전용으로 등록한다.
