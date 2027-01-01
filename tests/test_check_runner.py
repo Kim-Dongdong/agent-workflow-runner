@@ -110,7 +110,8 @@ class Lookup(unittest.TestCase):
             for entry in ("\\bin", "/bin", "C:", "C:bin", "C:..\\bin"):
                 self.assertFalse(check_runner.absolute(entry), entry)
             for entry in ("C:\\bin", "C:/bin", "\\\\server\\share", "\\\\server\\share\\", "\\\\server\\share\\bin",
-                          "//server/share", "\\\\?\\C:\\bin", "\\\\?\\UNC\\server\\share"):
+                          "//server/share", "\\/server/share", "/\\server\\share", "/\\server\\share\\",
+                          "//server/share/bin", "\\\\?\\C:\\bin", "\\\\?\\UNC\\server\\share"):
                 self.assertTrue(check_runner.absolute(entry), entry)
 
     def test_control_folder_inside_the_repository_that_is_put_on_path_is_used(self):

@@ -72,8 +72,8 @@ def absolute(entry):
     os.path.isabs answered differently from one Python to the next. So it is not asked on Windows."""
     if os.name != "nt":
         return bool(entry) and os.path.isabs(entry)
-    drive, rest = os.path.splitdrive(entry)
-    return bool(drive) and (rest[:1] in ("\\", "/") if rest else drive[:2] in ("\\\\", "//"))
+    drive, rest = os.path.splitdrive(entry.replace("/", "\\"))  # Windows takes either separator, mixed too.
+    return bool(drive) and (rest[:1] == "\\" if rest else drive[:2] == "\\\\")
 
 
 def _same(path):
