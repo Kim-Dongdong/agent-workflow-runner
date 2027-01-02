@@ -405,7 +405,7 @@ BASELINE-CONSISTENCY-01에서 `agents/manager.md`, `agents/criteria.md`, `skills
 
 ### 4.7 처음 쓰는 흐름의 통합 확인 (E-01 ~ E-06, P-01 ~ P-03, T-01 ~ T-12)
 
-절차는 [smoke-tests.md](smoke-tests.md)의 4.10절에 있다. 아래 판정은 P-03과 T-10을 고치기 전의 것이다. 두 항목의 수정(#28, #29)은 오프라인 시험과 지침 변경까지이며 실제 Claude Code에서 다시 확인하지 않았다. 2027-01-02에 개발자가 Windows 11의 PowerShell과 실제 Claude Code에서 한 번 수행했다(`main`의 `ec964a7`, 로컬 전용 표본 셋). 21개 항목 가운데 `PASS` 18, `FAIL` 1(P-03), `INCONCLUSIVE` 1(T-10), `BLOCKED` 1(T-11)이다.
+절차는 [smoke-tests.md](smoke-tests.md)의 4.10절에 있다. 2027-01-02에 개발자가 Windows 11의 PowerShell과 실제 Claude Code에서 한 번 수행했다(`main`의 `ec964a7`, 로컬 전용 표본 셋). 첫 수행에서 21개 항목 가운데 `PASS` 18, `FAIL` 1(P-03), `INCONCLUSIVE` 1(T-10), `BLOCKED` 1(T-11)이었다. P-03과 T-10을 고친 뒤(#28, #29, `main`의 `2f86e55`) 같은 날 세 항목을 다시 수행했고 모두 `PASS`다. 표의 첫 수행 행은 그대로 두고 재수행 행을 더했다.
 
 근거의 사용자 관찰은 개발자가 항목별로 요약해 전한 것이다. 화면 문구의 원문은 받지 않았다. 개발자가 기대와 다르다고 알린 것은 P-03, T-10, T-11이다. 서버 기록은 수행 뒤 표본의 승인 기록(`approvals.jsonl`), 설정 변경 기록, 설정 파일, Git 이력을 읽은 것이다. 한 번의 수행이며 원격 프로젝트, 필수 CI, 독립 평가, macOS·Linux는 다루지 않았다.
 
@@ -432,6 +432,9 @@ BASELINE-CONSISTENCY-01에서 `agents/manager.md`, `agents/criteria.md`, `skills
 | T-10 | INCONCLUSIVE | 사용자 관찰: 새 터미널에서 같은 저장소로 들어감. 회차 2와 검사 명령은 보였으나 상한 값은 조회 결과에 없었음. 서버 기록: 설정 파일의 상한은 2. 값은 유지됐으나 화면에서 확인할 수 없었다. 개요 조회가 상한을 돌려주지 않는다([#29](https://github.com/Kim-Dongdong/agent-workflow-runner/issues/29)) |
 | T-11 | BLOCKED | 수행 안내가 준 요청(ø, Ø의 변환)이 표본에 이미 있는 변환이었다. Manager는 이미 있다고 알리고 계획과 시작 승인을 진행하지 않았다(파일 읽기만, 검사 실행 없음). 절차 준비의 잘못이며 시작 승인 양식의 검사 명령은 보지 못했다 |
 | T-12 | PASS | 사용자 관찰: TOOLS-01의 기록을 조회만 함. 당시 회차 1, `python -B run_checks.py`, SLUG 17건·WRAP 19건·통합 41건 통과(종료 코드 0)를 보고 |
+| P-03 재수행 | PASS | 사용자 관찰: 새 미등록 표본(후보 없음)에서 후보가 없다고 알리고, README의 검사 절과 `run_checks.py` 머리말에 적힌 `python -B run_checks.py`를 근거 파일과 함께 보여 준 뒤 승인창 전에 등록 여부를 물음. 승인창을 거절한 뒤 미등록, 변경 없음, 명령 실행 없음. 서버 기록: `awr_setup` 요청 1회가 거절로 남음. 설정 파일 없음, 커밋 하나 |
+| T-10 재수행 | PASS | 사용자 관찰: 다시 들어가 상태를 묻자 상한 2건, 설정 회차 2, 검사 명령 `python -B run_checks.py`, 끝난 Feature와 단독 작업의 기록이 보임. 작업 폴더 변경 없음, 검사를 새로 실행하지 않음. 서버 기록: 설정 파일의 상한 2, 회차 2 |
+| T-11 재수행 | PASS | 사용자 관찰: 표본에 없는 변환(ð, Ð)의 새 작업에서 시작 양식의 검사 명령이 `python -B run_checks.py`. 작업 사본을 새로 만들라는 요구 없음. 구현 배정과 검사 실행 없이 끝냄. Manager는 단독 작업이 아니라 Task 하나짜리 Feature로 진행했고, 기준 커밋은 별도 승인창 없이 Feature 시작 양식에 묶였다(Feature 방식의 동작). 서버 기록: Feature 시작 승인 1회, 기준 커밋 `1bfad98`. 단독 작업의 시작 승인 양식은 이 수행에서 보지 않았다 |
 
 ## 5. 독립 검토에서 발견된 문제
 
