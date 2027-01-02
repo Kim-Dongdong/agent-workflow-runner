@@ -89,6 +89,15 @@ class Changed(Tool):
         self.assertEqual(len(self.forms), 1)
         self.assertEqual(self.profile()["test"], [TOOL])
 
+    def test_regression_overview_tells_the_registered_feature_limit(self):
+        self.assertIsNone(self.call("overview")["feature_limit"])  # Not registered yet.
+        self.register(PYTHON)
+        self.assertNotIn("feature_limit", self.profile())
+        self.assertEqual(self.call("overview")["feature_limit"], 3)  # The default, when none was given.
+        self.settings(feature_limit=2)
+        told = self.call("overview")
+        self.assertEqual((told["feature_limit"], told["revision"]), (2, 1))
+
     def test_added_only_what_is_named_changes(self):
         self.register(PYTHON)
         first = self.profile()

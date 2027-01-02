@@ -196,6 +196,7 @@ def overview(root):
     return dict(project=Path.cwd().name, head=awr.head(), tasks=tasks, configured=bool(profile), batch=batch,
                 feature=current, settings_change=unfinished,
                 revision=profile.get(settings.KEY, 0) if profile else None,
+                feature_limit=profile.get("feature_limit", 3) if profile else None,  # Absent means 3.
                 repo=profile["repo"] if profile else None, checks=profile["required"] if profile else [],
                 test=profile["test"] if profile else [], github_hint=match[1] if match else None,
                 changed=sorted(set(filter(None, files.split("\0"))))[:128])
